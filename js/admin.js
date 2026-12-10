@@ -1,15 +1,17 @@
 // ============================================================================
 // ZEWA Admin Dashboard
 // ============================================================================
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=5';
 import {
   escapeHtml,
   formatCurrency,
   formatDateTime,
   statusBadge,
   showToast,
-  wireTabs
-} from './ui.js?v=4';
+  wireTabs,
+  formatFriendlyError,
+  withButtonLock
+} from './ui.js?v=5';
 
 let sb = null;
 
@@ -154,37 +156,39 @@ async function loadMisuseReports() {
   `;
 
   wrap.querySelectorAll('.js-ban-24').forEach((b) =>
-    b.addEventListener('click', () => manageRestriction(b.dataset.id, 'enforce', 'temp_purchase_ban', 24))
+    b.addEventListener('click', () => manageRestriction(b.dataset.id, 'enforce', 'temp_purchase_ban', 24, b))
   );
   wrap.querySelectorAll('.js-suspend').forEach((b) =>
     b.addEventListener('click', () => {
       if (!window.confirm('Suspend this user account completely?')) return;
-      manageRestriction(b.dataset.id, 'enforce', 'account_suspended', null);
+      manageRestriction(b.dataset.id, 'enforce', 'account_suspended', null, b);
     })
   );
   wrap.querySelectorAll('.js-resolve').forEach((b) =>
-    b.addEventListener('click', () => manageRestriction(b.dataset.id, 'resolve', null, null))
+    b.addEventListener('click', () => manageRestriction(b.dataset.id, 'resolve', null, null, b))
   );
   wrap.querySelectorAll('.js-dismiss').forEach((b) =>
-    b.addEventListener('click', () => manageRestriction(b.dataset.id, 'dismiss', null, null))
+    b.addEventListener('click', () => manageRestriction(b.dataset.id, 'dismiss', null, null, b))
   );
 }
 
-async function manageRestriction(id, action, type, hours) {
-  try {
-    const { error } = await sb.rpc('admin_manage_restriction', {
-      p_restriction_id: id,
-      p_action: action,
-      p_restriction_type: type || 'temp_purchase_ban',
-      p_hours: hours || 24,
-      p_notes: null
-    });
-    if (error) throw error;
-    showToast('Restriction updated.', 'success');
-    await Promise.all([loadStats(), loadMisuseReports(), loadUsers()]);
-  } catch (err) {
-    showToast(err.message || 'Unable to update restriction.', 'error');
-  }
+async function manageRestriction(id, action, type, hours, triggerBtn = null) {
+  await withButtonLock(triggerBtn, 'Saving...', async () => {
+    try {
+      const { error } = await sb.rpc('admin_manage_restriction', {
+        p_restriction_id: id,
+        p_action: action,
+        p_restriction_type: type || 'temp_purchase_ban',
+        p_hours: hours || 24,
+        p_notes: null
+      });
+      if (error) throw error;
+      showToast('Restriction updated.', 'success');
+      await Promise.all([loadStats(), loadMisuseReports(), loadUsers()]);
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Unable to update restriction.'), 'error');
+    }
+  });
 }
 
 async function loadUsers() {
@@ -306,7 +310,7 @@ async function refreshAll() {
       loadPartnersDirectory()
     ]);
   } catch (err) {
-    showToast(err.message || 'Failed to load admin metrics.', 'error');
+    showToast(formatFriendlyError(err, 'Failed to load admin metrics.'), 'error');
   }
 }
 

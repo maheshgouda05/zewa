@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS public.food_items (
   available_quantity integer NOT NULL CHECK (available_quantity >= 0),
   reserved_quantity integer NOT NULL DEFAULT 0 CHECK (reserved_quantity >= 0),
   is_available boolean NOT NULL DEFAULT true,
+  manually_disabled boolean NOT NULL DEFAULT false,
   available_from timestamptz NOT NULL DEFAULT now(),
   closing_time timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -120,6 +121,7 @@ CREATE TABLE IF NOT EXISTS public.orders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_code text NOT NULL UNIQUE,
   pickup_code text NOT NULL,
+  delivery_code text NOT NULL DEFAULT lpad(((floor(random() * 900000) + 100000)::integer)::text, 6, '0'),
   customer_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
   restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE RESTRICT,
   delivery_partner_id uuid REFERENCES public.delivery_partners(id) ON DELETE SET NULL,
@@ -434,12 +436,43 @@ CREATE TRIGGER trg_protect_delivery_partner_counters
   BEFORE UPDATE ON public.delivery_partners
   FOR EACH ROW EXECUTE FUNCTION public.protect_delivery_partner_counters();
 
--- Sync food availability automatically when inventory hits 0 or closing_time passes
+-- Prevent restaurant owners from self-verifying or reassigning ownership
+CREATE OR REPLACE FUNCTION public.protect_restaurant_privileged_columns()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF current_user NOT IN ('anon', 'authenticated') THEN
+    RETURN NEW;
+  END IF;
+
+  IF NOT public.is_admin() THEN
+    IF NEW.verified IS DISTINCT FROM OLD.verified
+       OR NEW.owner_id IS DISTINCT FROM OLD.owner_id THEN
+      RAISE EXCEPTION 'Only administrators can modify restaurant verification or ownership.';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_protect_restaurant_columns ON public.restaurants;
+CREATE TRIGGER trg_protect_restaurant_columns
+  BEFORE UPDATE ON public.restaurants
+  FOR EACH ROW EXECUTE FUNCTION public.protect_restaurant_privileged_columns();
+
+-- Sync food availability automatically when inventory hits 0, closing_time passes, or manually disabled
 CREATE OR REPLACE FUNCTION public.sync_food_item_availability()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  IF NEW.manually_disabled THEN
+    NEW.is_available := false;
+  END IF;
   IF NEW.available_quantity = 0 AND NEW.reserved_quantity = 0 THEN
     NEW.is_available := false;
   END IF;

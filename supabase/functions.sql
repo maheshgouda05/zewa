@@ -279,7 +279,7 @@ BEGIN
     SET
       available_quantity = available_quantity + v_rec.quantity,
       reserved_quantity = greatest(0, reserved_quantity - v_rec.quantity),
-      is_available = CASE WHEN closing_time > now() THEN true ELSE false END
+      is_available = CASE WHEN manually_disabled = false AND closing_time > now() THEN true ELSE false END
     WHERE id = v_rec.food_item_id;
 
     v_expired_res_count := v_expired_res_count + 1;
@@ -496,6 +496,7 @@ DECLARE
   v_order_id uuid;
   v_order_code text;
   v_pickup_code text;
+  v_delivery_code text;
   v_is_cod boolean := (lower(coalesce(p_payment_method, 'online')) = 'cod');
   v_expires_at timestamptz := CASE WHEN lower(coalesce(p_payment_method, 'online')) = 'cod' THEN NULL ELSE now() + interval '10 minutes' END;
   v_assigned_partner uuid := NULL;
@@ -506,6 +507,7 @@ DECLARE
   v_line_total numeric(10,2);
   v_qty integer;
   v_food_id uuid;
+  v_seen_food_ids uuid[] := ARRAY[]::uuid[];
   v_existing_pending uuid;
 BEGIN
   IF v_customer_id IS NULL THEN
@@ -554,9 +556,18 @@ BEGIN
     RAISE EXCEPTION 'At least one food item must be selected.';
   END IF;
 
-  -- Validate total quantity <= 2 across the order
+  -- Validate total quantity <= 2 across unique food_item_id entries
   FOR v_item IN SELECT * FROM jsonb_array_elements(p_items)
   LOOP
+    IF (v_item->>'food_item_id') IS NULL OR trim(v_item->>'food_item_id') = '' THEN
+      RAISE EXCEPTION 'Invalid food item selected.';
+    END IF;
+    v_food_id := (v_item->>'food_item_id')::uuid;
+    IF v_food_id = ANY(v_seen_food_ids) THEN
+      RAISE EXCEPTION 'Duplicate food items in request. Adjust quantity cleanly on the cart item instead.';
+    END IF;
+    v_seen_food_ids := array_append(v_seen_food_ids, v_food_id);
+
     v_qty := coalesce((v_item->>'quantity')::integer, 0);
     IF v_qty < 1 OR v_qty > 2 THEN
       RAISE EXCEPTION 'Each item quantity must be 1 or 2.';
@@ -577,15 +588,16 @@ BEGIN
   v_delivery_fee := CASE WHEN p_fulfillment_type = 'delivery' THEN 25.00 ELSE 0.00 END;
   v_order_code := 'ZEWA-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
   v_pickup_code := lpad(((floor(random() * 900000) + 100000)::integer)::text, 6, '0');
+  v_delivery_code := lpad(((floor(random() * 900000) + 100000)::integer)::text, 6, '0');
 
   -- Create shell order first so order_items & reservations can link to it
   INSERT INTO public.orders (
-    order_code, pickup_code, customer_id, restaurant_id, fulfillment_type, payment_method,
+    order_code, pickup_code, delivery_code, customer_id, restaurant_id, fulfillment_type, payment_method,
     status, total_items, subtotal_amount, delivery_fee, total_amount,
     delivery_address, delivery_latitude, delivery_longitude, customer_notes, reserved_until, confirmed_at
   )
   VALUES (
-    v_order_code, v_pickup_code, v_customer_id, p_restaurant_id, p_fulfillment_type,
+    v_order_code, v_pickup_code, v_delivery_code, v_customer_id, p_restaurant_id, p_fulfillment_type,
     CASE WHEN v_is_cod THEN 'cod' ELSE 'online' END,
     CASE WHEN v_is_cod THEN 'confirmed' ELSE 'pending_payment' END,
     v_total_qty, 0, v_delivery_fee, 0,
@@ -684,6 +696,7 @@ BEGIN
     'order_id', v_order_id,
     'order_code', v_order_code,
     'pickup_code', CASE WHEN v_is_cod THEN v_pickup_code ELSE NULL END,
+    'delivery_code', CASE WHEN v_is_cod THEN v_delivery_code ELSE NULL END,
     'payment_method', CASE WHEN v_is_cod THEN 'cod' ELSE 'online' END,
     'status', CASE WHEN v_is_cod THEN 'confirmed' ELSE 'pending_payment' END,
     'total_items', v_total_qty,
@@ -777,6 +790,7 @@ BEGIN
     'order_id', v_order.id,
     'order_code', v_order.order_code,
     'pickup_code', v_order.pickup_code,
+    'delivery_code', v_order.delivery_code,
     'assigned_partner_id', v_assigned_partner
   );
 END;
@@ -828,7 +842,7 @@ BEGIN
     SET
       available_quantity = available_quantity + v_res.quantity,
       reserved_quantity = greatest(0, reserved_quantity - v_res.quantity),
-      is_available = CASE WHEN closing_time > now() THEN true ELSE false END
+      is_available = CASE WHEN manually_disabled = false AND closing_time > now() THEN true ELSE false END
     WHERE id = v_res.food_item_id;
   END LOOP;
 
@@ -959,11 +973,18 @@ BEGIN
         WHERE da.order_id = o.id
           AND da.status IN ('offered', 'accepted', 'picked_up')
       )
+      AND NOT EXISTS (
+        SELECT 1 FROM public.delivery_assignments da2
+        WHERE da2.order_id = o.id
+          AND da2.partner_id = v_partner.id
+          AND da2.status = 'rejected'
+      )
     ORDER BY o.created_at ASC
-    LIMIT 1
+    LIMIT 20
   LOOP
     IF public.assign_nearest_delivery_partner(v_order_id) IS NOT NULL THEN
       v_count := v_count + 1;
+      EXIT;
     END IF;
   END LOOP;
 
@@ -1006,14 +1027,27 @@ BEGIN
   END IF;
 
   -- Idempotency: if already confirmed with same verified payment, return current order state
-  IF v_order.status IN ('confirmed', 'preparing', 'ready_for_pickup', 'assigned', 'picked_up', 'out_for_delivery', 'completed') THEN
+  IF v_order.status IN ('confirmed', 'preparing', 'ready_for_pickup', 'assigned', 'picked_up', 'out_for_delivery', 'delivered', 'completed') THEN
     RETURN jsonb_build_object(
       'confirmed', true,
       'order_id', v_order.id,
       'order_code', v_order.order_code,
       'pickup_code', v_order.pickup_code,
+      'delivery_code', v_order.delivery_code,
       'already_confirmed', true
     );
+  END IF;
+
+  IF v_order.status <> 'pending_payment' THEN
+    RAISE EXCEPTION 'Order cannot be paid in status "%".', v_order.status;
+  END IF;
+
+  IF v_order.payment_method = 'cod' THEN
+    RAISE EXCEPTION 'This order uses Cash on Delivery.';
+  END IF;
+
+  IF upper(coalesce(nullif(trim(p_currency), ''), 'INR')) <> 'INR' THEN
+    RAISE EXCEPTION 'Unexpected payment currency (%). Expected INR.', p_currency;
   END IF;
 
   IF abs(p_amount - v_order.total_amount) > 0.05 THEN
@@ -1078,6 +1112,7 @@ BEGIN
     'order_id', v_order.id,
     'order_code', v_order.order_code,
     'pickup_code', v_order.pickup_code,
+    'delivery_code', v_order.delivery_code,
     'assigned_partner_id', v_assigned_partner
   );
 END;
@@ -1140,7 +1175,7 @@ BEGIN
     SET
       delivery_partner_id = v_partner.id,
       status = CASE
-        WHEN status IN ('confirmed', 'preparing', 'ready_for_pickup') THEN 'assigned'
+        WHEN status = 'confirmed' THEN 'assigned'
         ELSE status
       END
     WHERE id = v_order.id;
@@ -1170,10 +1205,13 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.update_delivery_status(uuid, text, text);
+
 CREATE OR REPLACE FUNCTION public.update_delivery_status(
   p_assignment_id uuid,
   p_new_status text,
-  p_pickup_code text DEFAULT NULL
+  p_pickup_code text DEFAULT NULL,
+  p_delivery_code text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1185,6 +1223,8 @@ DECLARE
   v_partner public.delivery_partners%ROWTYPE;
   v_assign public.delivery_assignments%ROWTYPE;
   v_order public.orders%ROWTYPE;
+  v_clean_pickup text := nullif(trim(coalesce(p_pickup_code, '')), '');
+  v_clean_delivery text := nullif(trim(coalesce(p_delivery_code, '')), '');
 BEGIN
   SELECT * INTO v_partner FROM public.delivery_partners WHERE user_id = v_caller FOR UPDATE;
   IF NOT FOUND THEN
@@ -1198,12 +1238,19 @@ BEGIN
 
   SELECT * INTO v_order FROM public.orders WHERE id = v_assign.order_id FOR UPDATE;
 
+  IF v_order.status IN ('cancelled', 'no_show', 'expired', 'completed') THEN
+    RAISE EXCEPTION 'Order is already closed (%).', v_order.status;
+  END IF;
+
   IF p_new_status = 'picked_up' THEN
     IF v_assign.status <> 'accepted' THEN
       RAISE EXCEPTION 'Order must be accepted before marking picked up.';
     END IF;
-    IF p_pickup_code IS NOT NULL AND trim(p_pickup_code) <> '' AND trim(p_pickup_code) <> v_order.pickup_code THEN
-      RAISE EXCEPTION 'Invalid pickup verification code.';
+    IF v_order.status <> 'ready_for_pickup' THEN
+      RAISE EXCEPTION 'Kitchen must mark food "Ready for Pickup" before pickup.';
+    END IF;
+    IF v_clean_pickup IS NULL OR v_clean_pickup <> v_order.pickup_code THEN
+      RAISE EXCEPTION 'Valid 6-digit restaurant pickup PIN is required.';
     END IF;
 
     UPDATE public.delivery_assignments
@@ -1215,14 +1262,17 @@ BEGIN
     WHERE id = v_order.id;
 
   ELSIF p_new_status = 'out_for_delivery' THEN
-    IF v_assign.status <> 'picked_up' THEN
-      RAISE EXCEPTION 'Mark order as picked up before out for delivery.';
+    IF v_assign.status <> 'picked_up' OR v_order.status <> 'picked_up' THEN
+      RAISE EXCEPTION 'Confirm pickup with the kitchen first before starting delivery.';
     END IF;
     UPDATE public.orders SET status = 'out_for_delivery' WHERE id = v_order.id;
 
   ELSIF p_new_status = 'delivered' THEN
-    IF v_assign.status <> 'picked_up' THEN
-      RAISE EXCEPTION 'Order must be picked up before completing delivery.';
+    IF v_assign.status <> 'picked_up' OR v_order.status NOT IN ('out_for_delivery', 'delivered') THEN
+      RAISE EXCEPTION 'Mark order Out for Delivery before completing delivery.';
+    END IF;
+    IF v_clean_delivery IS NULL OR v_clean_delivery <> v_order.delivery_code THEN
+      RAISE EXCEPTION 'Valid 6-digit customer delivery PIN is required to complete delivery.';
     END IF;
 
     UPDATE public.delivery_assignments
@@ -1247,6 +1297,98 @@ BEGIN
   END IF;
 
   RETURN jsonb_build_object('updated', true, 'order_id', v_order.id, 'status', p_new_status);
+END;
+$$;
+
+-- Allows customer to directly confirm doorstep receipt when order is out for delivery
+CREATE OR REPLACE FUNCTION public.confirm_delivery_by_customer(p_order_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller uuid := auth.uid();
+  v_order public.orders%ROWTYPE;
+  v_assign public.delivery_assignments%ROWTYPE;
+BEGIN
+  IF v_caller IS NULL THEN
+    RAISE EXCEPTION 'Authentication required.';
+  END IF;
+
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND OR v_order.customer_id <> v_caller THEN
+    RAISE EXCEPTION 'Order not found.';
+  END IF;
+
+  IF v_order.fulfillment_type <> 'delivery' THEN
+    RAISE EXCEPTION 'Only delivery orders use customer delivery confirmation.';
+  END IF;
+
+  IF v_order.status NOT IN ('out_for_delivery', 'delivered') THEN
+    RAISE EXCEPTION 'Delivery can only be confirmed once your order is out for delivery.';
+  END IF;
+
+  SELECT * INTO v_assign
+  FROM public.delivery_assignments
+  WHERE order_id = p_order_id AND status = 'picked_up'
+  LIMIT 1
+  FOR UPDATE;
+
+  IF FOUND THEN
+    UPDATE public.delivery_assignments
+    SET status = 'delivered', delivered_at = now()
+    WHERE id = v_assign.id;
+
+    UPDATE public.delivery_partners
+    SET active_order_id = NULL, completed_deliveries = completed_deliveries + 1
+    WHERE id = v_assign.partner_id;
+  ELSIF v_order.delivery_partner_id IS NOT NULL THEN
+    UPDATE public.delivery_partners
+    SET active_order_id = NULL
+    WHERE id = v_order.delivery_partner_id AND active_order_id = v_order.id;
+  END IF;
+
+  UPDATE public.orders
+  SET status = 'completed', completed_at = now()
+  WHERE id = p_order_id;
+
+  UPDATE public.payments
+  SET status = 'verified', verified_at = now()
+  WHERE order_id = p_order_id AND provider = 'cod' AND status = 'cod_pending';
+
+  RETURN jsonb_build_object('confirmed', true, 'order_id', p_order_id, 'status', 'completed');
+END;
+$$;
+
+-- Internal helper to restore stock when a pre-pickup confirmed order is cancelled
+CREATE OR REPLACE FUNCTION public.restore_order_inventory(p_order_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_oi record;
+BEGIN
+  IF current_setting('role', true) <> 'service_role' AND pg_trigger_depth() = 0 THEN
+    -- Allow invocation from internal SECURITY DEFINER RPCs
+    NULL;
+  END IF;
+
+  FOR v_oi IN
+    SELECT oi.food_item_id, oi.quantity
+    FROM public.order_items oi
+    WHERE oi.order_id = p_order_id
+      AND oi.food_item_id IS NOT NULL
+    ORDER BY oi.food_item_id
+  LOOP
+    UPDATE public.food_items
+    SET
+      available_quantity = available_quantity + v_oi.quantity,
+      is_available = CASE WHEN manually_disabled = false AND closing_time > now() THEN true ELSE false END
+    WHERE id = v_oi.food_item_id;
+  END LOOP;
 END;
 $$;
 
@@ -1280,23 +1422,35 @@ BEGIN
     RAISE EXCEPTION 'Only the restaurant owner can update this order.';
   END IF;
 
-  IF p_new_status IN ('preparing', 'ready_for_pickup') THEN
-    IF v_order.status IN ('cancelled', 'no_show', 'expired', 'completed', 'delivered') THEN
-      RAISE EXCEPTION 'Cannot update a closed order.';
+  IF p_new_status = 'preparing' THEN
+    IF v_order.status NOT IN ('confirmed', 'assigned') THEN
+      RAISE EXCEPTION 'Order cannot transition to preparing from status "%".', v_order.status;
     END IF;
-    UPDATE public.orders SET status = p_new_status WHERE id = p_order_id;
+    UPDATE public.orders SET status = 'preparing' WHERE id = p_order_id;
 
-    -- Try assigning a delivery partner if delivery order had none yet
+    IF v_order.fulfillment_type = 'delivery' AND v_order.delivery_partner_id IS NULL THEN
+      PERFORM public.assign_nearest_delivery_partner(p_order_id);
+    END IF;
+
+  ELSIF p_new_status = 'ready_for_pickup' THEN
+    IF v_order.status NOT IN ('confirmed', 'assigned', 'preparing') THEN
+      RAISE EXCEPTION 'Order cannot be marked ready from status "%".', v_order.status;
+    END IF;
+    UPDATE public.orders SET status = 'ready_for_pickup' WHERE id = p_order_id;
+
     IF v_order.fulfillment_type = 'delivery' AND v_order.delivery_partner_id IS NULL THEN
       PERFORM public.assign_nearest_delivery_partner(p_order_id);
     END IF;
 
   ELSIF p_new_status = 'completed' THEN
     IF v_order.fulfillment_type <> 'pickup' THEN
-      RAISE EXCEPTION 'Delivery orders are completed by the delivery partner.';
+      RAISE EXCEPTION 'Delivery orders are completed after delivery confirmation.';
     END IF;
-    IF p_pickup_code IS NOT NULL AND trim(p_pickup_code) <> '' AND trim(p_pickup_code) <> v_order.pickup_code THEN
-      RAISE EXCEPTION 'Pickup code does not match.';
+    IF v_order.status NOT IN ('confirmed', 'preparing', 'ready_for_pickup') THEN
+      RAISE EXCEPTION 'Self-pickup order cannot be completed from status "%".', v_order.status;
+    END IF;
+    IF nullif(trim(coalesce(p_pickup_code, '')), '') IS NULL OR trim(p_pickup_code) <> v_order.pickup_code THEN
+      RAISE EXCEPTION 'Valid 6-digit customer pickup PIN is required.';
     END IF;
     UPDATE public.orders SET status = 'completed', completed_at = now() WHERE id = p_order_id;
     UPDATE public.payments
@@ -1304,7 +1458,7 @@ BEGIN
     WHERE order_id = p_order_id AND provider = 'cod' AND status = 'cod_pending';
 
   ELSIF p_new_status = 'cancelled' THEN
-    IF v_order.status IN ('picked_up', 'out_for_delivery', 'delivered', 'completed', 'cancelled') THEN
+    IF v_order.status IN ('picked_up', 'out_for_delivery', 'delivered', 'completed', 'cancelled', 'no_show', 'expired') THEN
       RAISE EXCEPTION 'Cannot cancel order in status %.', v_order.status;
     END IF;
     UPDATE public.orders
@@ -1313,6 +1467,11 @@ BEGIN
       cancellation_reason = coalesce(nullif(trim(p_reason), ''), 'Cancelled by restaurant'),
       cancelled_by = v_caller
     WHERE id = p_order_id;
+
+    -- Restore inventory since food was not picked up
+    IF v_order.status IN ('confirmed', 'preparing', 'ready_for_pickup', 'assigned') THEN
+      PERFORM public.restore_order_inventory(p_order_id);
+    END IF;
 
     -- Cancel active delivery assignment and free partner
     UPDATE public.delivery_assignments
@@ -1409,6 +1568,9 @@ BEGIN
     cancelled_by = v_caller
   WHERE id = p_order_id;
 
+  -- Restore food quantity back to marketplace if cancelled prior to pickup
+  PERFORM public.restore_order_inventory(p_order_id);
+
   UPDATE public.delivery_assignments
   SET status = 'cancelled', responded_at = now()
   WHERE order_id = p_order_id AND status IN ('offered', 'accepted');
@@ -1460,9 +1622,18 @@ DECLARE
   v_caller uuid := auth.uid();
   v_order public.orders%ROWTYPE;
   v_is_involved boolean := false;
+  v_target_involved boolean := false;
 BEGIN
   IF v_caller IS NULL THEN
     RAISE EXCEPTION 'Authentication required.';
+  END IF;
+
+  IF p_reported_user_id IS NULL OR p_reported_user_id = v_caller THEN
+    RAISE EXCEPTION 'Choose another involved user to report.';
+  END IF;
+
+  IF nullif(trim(coalesce(p_reason, '')), '') IS NULL THEN
+    RAISE EXCEPTION 'Please provide a clear reason for reporting misuse.';
   END IF;
 
   IF p_order_id IS NOT NULL THEN
@@ -1474,11 +1645,17 @@ BEGIN
         OR v_order.customer_id = v_caller
         OR public.is_admin()
       ) INTO v_is_involved;
+
+      SELECT (
+        EXISTS (SELECT 1 FROM public.restaurants r WHERE r.id = v_order.restaurant_id AND r.owner_id = p_reported_user_id)
+        OR EXISTS (SELECT 1 FROM public.delivery_partners dp WHERE dp.id = v_order.delivery_partner_id AND dp.user_id = p_reported_user_id)
+        OR v_order.customer_id = p_reported_user_id
+      ) INTO v_target_involved;
     END IF;
   END IF;
 
-  IF NOT v_is_involved AND NOT public.is_admin() THEN
-    RAISE EXCEPTION 'You can only report misuse for orders you are involved in.';
+  IF NOT public.is_admin() AND (NOT v_is_involved OR NOT v_target_involved) THEN
+    RAISE EXCEPTION 'You can only report another participant from an order you share.';
   END IF;
 
   UPDATE public.profiles
@@ -1662,6 +1839,9 @@ GRANT EXECUTE ON FUNCTION public.confirm_order_payment(uuid, text, text, text, t
 REVOKE ALL ON FUNCTION public.assign_nearest_delivery_partner(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.assign_nearest_delivery_partner(uuid) TO service_role;
 
+REVOKE ALL ON FUNCTION public.restore_order_inventory(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.restore_order_inventory(uuid) TO service_role;
+
 -- Restrict client-callable business RPCs to authenticated users + service_role (never anon)
 REVOKE ALL ON FUNCTION public.expire_stale_listings_and_reservations() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.expire_stale_listings_and_reservations() TO authenticated, service_role;
@@ -1687,8 +1867,11 @@ GRANT EXECUTE ON FUNCTION public.claim_available_assignments_for_partner() TO au
 REVOKE ALL ON FUNCTION public.respond_to_delivery_assignment(uuid, boolean, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.respond_to_delivery_assignment(uuid, boolean, text) TO authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.update_delivery_status(uuid, text, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.update_delivery_status(uuid, text, text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.update_delivery_status(uuid, text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.update_delivery_status(uuid, text, text, text) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.confirm_delivery_by_customer(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.confirm_delivery_by_customer(uuid) TO authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.update_order_status_by_restaurant(uuid, text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.update_order_status_by_restaurant(uuid, text, text, text) TO authenticated, service_role;

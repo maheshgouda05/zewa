@@ -2,7 +2,7 @@
 // ZEWA Restaurant / Food Cart Dashboard
 // ============================================================================
 import { ZEWA_CONFIG } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=5';
 import {
   escapeHtml,
   formatCurrency,
@@ -10,8 +10,10 @@ import {
   statusBadge,
   showToast,
   setAlert,
-  wireTabs
-} from './ui.js?v=4';
+  wireTabs,
+  formatFriendlyError,
+  withButtonLock
+} from './ui.js?v=5';
 
 const PLACEHOLDER_IMG = '../assets/images/food-placeholder.svg';
 
@@ -43,8 +45,22 @@ function generateUniqueId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function validateFoodImage(file) {
+  if (!file) return;
+  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+    throw new Error('Food photo must be JPG, PNG, or WebP.');
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error('Food photo must be 5 MB or smaller.');
+  }
+}
+
 async function uploadFoodPhoto(file) {
   if (!file || !restaurant) return { image_path: null, image_url: null };
+  validateFoodImage(file);
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
   const safeName = `${generateUniqueId()}.${ext}`;
   const path = `${restaurant.id}/${safeName}`;
@@ -270,10 +286,10 @@ function renderFoodListings() {
     btn.addEventListener('click', () => openEditFoodModal(btn.dataset.id));
   });
   container.querySelectorAll('.js-toggle-food').forEach((btn) => {
-    btn.addEventListener('click', () => toggleFoodAvailability(btn.dataset.id));
+    btn.addEventListener('click', () => toggleFoodAvailability(btn.dataset.id, btn));
   });
   container.querySelectorAll('.js-delete-food').forEach((btn) => {
-    btn.addEventListener('click', () => deleteFoodListing(btn.dataset.id));
+    btn.addEventListener('click', () => deleteFoodListing(btn.dataset.id, btn));
   });
 }
 
@@ -287,10 +303,10 @@ function renderOrderCard(order, isIncoming) {
 
   let actionsHtml = '';
   if (isIncoming) {
-    if (order.status === 'confirmed') {
+    if (['confirmed', 'assigned'].includes(order.status)) {
       actionsHtml += `<button class="btn btn-primary btn-sm js-order-status" data-id="${escapeHtml(order.id)}" data-status="preparing" type="button">Start Preparing</button>`;
     }
-    if (['confirmed', 'preparing'].includes(order.status)) {
+    if (['confirmed', 'assigned', 'preparing'].includes(order.status)) {
       actionsHtml += `<button class="btn btn-amber btn-sm js-order-status" data-id="${escapeHtml(order.id)}" data-status="ready_for_pickup" type="button">Mark Ready for Pickup</button>`;
     }
     if (order.fulfillment_type === 'pickup' && ['confirmed', 'preparing', 'ready_for_pickup'].includes(order.status)) {
@@ -309,8 +325,10 @@ function renderOrderCard(order, isIncoming) {
           <strong>${escapeHtml(order.order_code)}</strong>
           <span class="help-text" style="margin-left: 8px;">${escapeHtml(formatDateTime(order.created_at))}</span>
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <span class="pickup-pill">Pickup PIN: ${escapeHtml(order.pickup_code)}</span>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          ${order.fulfillment_type === 'delivery' && isIncoming
+            ? `<span class="pickup-pill" title="Share this PIN with the delivery partner at counter">Partner Pickup PIN: ${escapeHtml(order.pickup_code)}</span>`
+            : ''}
           ${statusBadge(order.status)}
         </div>
       </div>
@@ -372,45 +390,54 @@ function renderOrders() {
   }
 
   document.querySelectorAll('.js-order-status').forEach((btn) => {
-    btn.addEventListener('click', () => changeOrderStatus(btn.dataset.id, btn.dataset.status));
+    btn.addEventListener('click', () => changeOrderStatus(btn.dataset.id, btn.dataset.status, null, null, btn));
   });
   document.querySelectorAll('.js-complete-pickup').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const code = window.prompt('Enter the 6-digit customer pickup PIN:');
+      const code = window.prompt('Ask the customer for their 6-digit Pickup PIN:');
       if (code === null) return;
-      changeOrderStatus(btn.dataset.id, 'completed', null, code);
+      const cleanCode = code.trim();
+      if (!/^\d{6}$/.test(cleanCode)) {
+        showToast('Enter a valid 6-digit numeric Pickup PIN.', 'warning');
+        return;
+      }
+      changeOrderStatus(btn.dataset.id, 'completed', null, cleanCode, btn);
     });
   });
   document.querySelectorAll('.js-mark-noshow').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!window.confirm('Mark this customer as No-Show? This records a strike against their account.')) return;
       const reason = window.prompt('Note for customer no-show:', 'Customer did not arrive before closing');
       if (reason === null) return;
-      changeOrderStatus(btn.dataset.id, 'no_show', reason);
+      changeOrderStatus(btn.dataset.id, 'no_show', reason, null, btn);
     });
   });
   document.querySelectorAll('.js-cancel-order').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!window.confirm('Cancel this order and restore any remaining pre-pickup inventory?')) return;
       const reason = window.prompt('Reason for cancelling order:');
       if (reason === null) return;
-      changeOrderStatus(btn.dataset.id, 'cancelled', reason);
+      changeOrderStatus(btn.dataset.id, 'cancelled', reason, null, btn);
     });
   });
 }
 
-async function changeOrderStatus(orderId, newStatus, reason = null, pickupCode = null) {
-  try {
-    const { error } = await sb.rpc('update_order_status_by_restaurant', {
-      p_order_id: orderId,
-      p_new_status: newStatus,
-      p_reason: reason,
-      p_pickup_code: pickupCode
-    });
-    if (error) throw error;
-    showToast(`Order updated to ${newStatus.replaceAll('_', ' ')}.`, 'success');
-    await loadOrders();
-  } catch (err) {
-    showToast(err.message || 'Could not update order status.', 'error');
-  }
+async function changeOrderStatus(orderId, newStatus, reason = null, pickupCode = null, triggerBtn = null) {
+  await withButtonLock(triggerBtn, 'Updating...', async () => {
+    try {
+      const { error } = await sb.rpc('update_order_status_by_restaurant', {
+        p_order_id: orderId,
+        p_new_status: newStatus,
+        p_reason: reason,
+        p_pickup_code: pickupCode
+      });
+      if (error) throw error;
+      showToast(`Order updated to ${newStatus.replaceAll('_', ' ')}.`, 'success');
+      await loadOrders();
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Could not update order status.'), 'error');
+    }
+  });
 }
 
 function openEditFoodModal(foodId) {
@@ -424,11 +451,12 @@ function openEditFoodModal(foodId) {
   document.getElementById('edit-food-disc').value = item.base_discounted_price;
   document.getElementById('edit-food-qty').value = item.available_quantity;
   document.getElementById('edit-food-closing').value = toLocalInputValue(item.closing_time);
+  document.getElementById('edit-food-active').checked = Boolean(item.is_available && !item.manually_disabled);
   document.getElementById('edit-food-photo').value = '';
   document.getElementById('edit-food-modal').classList.remove('hidden');
 }
 
-async function toggleFoodAvailability(foodId) {
+async function toggleFoodAvailability(foodId, triggerBtn = null) {
   const item = foodItems.find((f) => f.id === foodId);
   if (!item) return;
   const target = !item.is_available;
@@ -442,35 +470,39 @@ async function toggleFoodAvailability(foodId) {
     return;
   }
 
-  try {
-    const { error } = await sb
-      .from('food_items')
-      .update({ is_available: target })
-      .eq('id', foodId);
-    if (error) throw error;
-    showToast(target ? 'Listing is now live.' : 'Listing marked unavailable.', 'success');
-    await loadFoodItems();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
+  await withButtonLock(triggerBtn, 'Saving...', async () => {
+    try {
+      const { error } = await sb
+        .from('food_items')
+        .update({ is_available: target, manually_disabled: !target })
+        .eq('id', foodId);
+      if (error) throw error;
+      showToast(target ? 'Listing is now live.' : 'Listing marked sold/unavailable.', 'success');
+      await loadFoodItems();
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Unable to update listing availability.'), 'error');
+    }
+  });
 }
 
-async function deleteFoodListing(foodId) {
+async function deleteFoodListing(foodId, triggerBtn = null) {
   if (!window.confirm('Permanently delete this food listing and its stored photo?')) return;
-  try {
-    const { data, error } = await sb.rpc('delete_food_item_safely', {
-      p_food_item_id: foodId
-    });
-    if (error) throw error;
+  await withButtonLock(triggerBtn, 'Deleting...', async () => {
+    try {
+      const { data, error } = await sb.rpc('delete_food_item_safely', {
+        p_food_item_id: foodId
+      });
+      if (error) throw error;
 
-    if (data?.image_path) {
-      await removeStoragePhoto(data.image_path);
+      if (data?.image_path) {
+        await removeStoragePhoto(data.image_path);
+      }
+      showToast('Food listing and photo removed.', 'success');
+      await loadFoodItems();
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Unable to delete listing.'), 'error');
     }
-    showToast('Food listing and photo removed.', 'success');
-    await loadFoodItems();
-  } catch (err) {
-    showToast(err.message || 'Unable to delete listing.', 'error');
-  }
+  });
 }
 
 function setupEventHandlers() {
@@ -518,20 +550,34 @@ function setupEventHandlers() {
       return;
     }
 
+    const foodName = document.getElementById('food-name').value.trim();
     const orig = Number(document.getElementById('food-original-price').value);
     const disc = Number(document.getElementById('food-discount-price').value);
     const qty = Number(document.getElementById('food-qty').value);
     const closingInput = document.getElementById('food-closing').value;
-    const closingIso = new Date(closingInput).toISOString();
+    const closingDate = new Date(closingInput);
 
+    if (foodName.length < 2) {
+      showToast('Food name must be at least 2 characters.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(orig) || orig <= 0 || !Number.isFinite(disc) || disc <= 0) {
+      showToast('Enter valid prices greater than zero.', 'warning');
+      return;
+    }
     if (disc > orig) {
       showToast('Discounted price cannot exceed original price.', 'warning');
       return;
     }
-    if (new Date(closingIso).getTime() <= Date.now()) {
+    if (!Number.isInteger(qty) || qty < 1) {
+      showToast('Available quantity must be a whole number of at least 1.', 'warning');
+      return;
+    }
+    if (Number.isNaN(closingDate.getTime()) || closingDate.getTime() <= Date.now()) {
       showToast('Closing time must be in the future.', 'warning');
       return;
     }
+    const closingIso = closingDate.toISOString();
 
     const btn = document.getElementById('add-food-submit');
     btn.disabled = true;
@@ -550,7 +596,7 @@ function setupEventHandlers() {
 
       const { error } = await sb.from('food_items').insert({
         restaurant_id: restaurant.id,
-        name: document.getElementById('food-name').value.trim(),
+        name: foodName,
         description: document.getElementById('food-desc').value.trim() || null,
         category: document.getElementById('food-category').value,
         dietary_tag: document.getElementById('food-dietary').value,
@@ -573,7 +619,7 @@ function setupEventHandlers() {
       showToast('Surplus listing published.', 'success');
       await loadFoodItems();
     } catch (err) {
-      showToast(err.message || 'Failed to publish food listing.', 'error');
+      showToast(formatFriendlyError(err, 'Failed to publish food listing.'), 'error');
     } finally {
       btn.disabled = false;
       btn.textContent = 'Publish Food Listing';
@@ -591,30 +637,60 @@ function setupEventHandlers() {
     const existing = foodItems.find((f) => f.id === id);
     if (!existing) return;
 
+    const foodName = document.getElementById('edit-food-name').value.trim();
     const orig = Number(document.getElementById('edit-food-orig').value);
     const disc = Number(document.getElementById('edit-food-disc').value);
     const qty = Number(document.getElementById('edit-food-qty').value);
-    const closingIso = new Date(document.getElementById('edit-food-closing').value).toISOString();
+    const closingDate = new Date(document.getElementById('edit-food-closing').value);
+    const wantActive = document.getElementById('edit-food-active').checked;
 
+    if (foodName.length < 2) {
+      showToast('Food name must be at least 2 characters.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(orig) || orig <= 0 || !Number.isFinite(disc) || disc <= 0) {
+      showToast('Enter valid prices greater than zero.', 'warning');
+      return;
+    }
     if (disc > orig) {
       showToast('Discounted price cannot exceed original price.', 'warning');
       return;
     }
+    if (!Number.isInteger(qty) || qty < 0) {
+      showToast('Available quantity cannot be negative.', 'warning');
+      return;
+    }
+    if (Number.isNaN(closingDate.getTime())) {
+      showToast('Enter a valid closing time.', 'warning');
+      return;
+    }
 
+    const isFuture = closingDate.getTime() > Date.now();
+    if (wantActive && qty <= 0) {
+      showToast('Set available quantity above 0 or uncheck "Listing active".', 'warning');
+      return;
+    }
+    if (wantActive && !isFuture) {
+      showToast('Set a future closing time or uncheck "Listing active".', 'warning');
+      return;
+    }
+
+    const closingIso = closingDate.toISOString();
     const btn = document.getElementById('edit-food-submit');
     btn.disabled = true;
     btn.textContent = 'Saving...';
 
     try {
       const updates = {
-        name: document.getElementById('edit-food-name').value.trim(),
+        name: foodName,
         description: document.getElementById('edit-food-desc').value.trim() || null,
         original_price: orig,
         base_discounted_price: disc,
         available_quantity: qty,
         total_quantity: Math.max(existing.total_quantity, qty + existing.reserved_quantity),
         closing_time: closingIso,
-        is_available: qty > 0 && new Date(closingIso).getTime() > Date.now()
+        manually_disabled: !wantActive,
+        is_available: wantActive && qty > 0 && isFuture
       };
 
       const file = document.getElementById('edit-food-photo').files[0];
@@ -635,7 +711,7 @@ function setupEventHandlers() {
       showToast('Listing updated.', 'success');
       await loadFoodItems();
     } catch (err) {
-      showToast(err.message || 'Update failed.', 'error');
+      showToast(formatFriendlyError(err, 'Update failed.'), 'error');
     } finally {
       btn.disabled = false;
       btn.textContent = 'Save Changes';

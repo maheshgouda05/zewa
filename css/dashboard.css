@@ -468,10 +468,16 @@ tr:last-child td {
 }
 
 @media (max-width: 600px) {
+  .dash-shell {
+    padding: 18px 14px 48px;
+  }
   .stats-grid {
     grid-template-columns: 1fr;
   }
   .filters-bar {
     grid-template-columns: 1fr;
+  }
+  .order-card {
+    padding: 14px;
   }
 }

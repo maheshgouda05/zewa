@@ -186,3 +186,73 @@ export function wireTabs(container = document) {
     });
   });
 }
+
+let networkWatcherInitialized = false;
+
+export function initNetworkStatusWatcher() {
+  if (networkWatcherInitialized || typeof window === 'undefined') return;
+  networkWatcherInitialized = true;
+
+  window.addEventListener('offline', () => {
+    showToast('You appear to be offline. Reconnect to load or update live orders.', 'warning', 7000);
+  });
+  window.addEventListener('online', () => {
+    showToast('Internet connection restored.', 'success', 3200);
+  });
+}
+
+export function formatFriendlyError(err, fallback = 'Something went wrong. Please try again.') {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'No internet connection. Please reconnect and try again.';
+  }
+  const raw = typeof err === 'string' ? err : (err?.message || err?.error_description || '');
+  if (!raw) return fallback;
+
+  const lower = raw.toLowerCase();
+  if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('load failed')) {
+    return 'Unable to reach ZEWA servers. Check your internet connection and try again.';
+  }
+  if (lower.includes('jwt expired') || lower.includes('invalid jwt') || lower.includes('session_not_found')) {
+    return 'Your session has expired. Please sign in again.';
+  }
+  if (lower.includes('invalid login credentials')) {
+    return 'Incorrect email or password. Please check your credentials and try again.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Please confirm your email address before signing in.';
+  }
+  if (lower.includes('user already registered')) {
+    return 'An account with this email already exists. Please sign in instead.';
+  }
+  if (lower.includes('row-level security')) {
+    return 'You do not have permission to perform this action.';
+  }
+  return raw;
+}
+
+export async function withButtonLock(triggerBtn, busyLabel, fn) {
+  if (triggerBtn?.disabled) return undefined;
+  const container = triggerBtn?.closest('.order-actions, .order-card, form') || null;
+  const groupBtns = container
+    ? Array.from(container.querySelectorAll('button')).filter((b) => b === triggerBtn || !b.disabled)
+    : (triggerBtn ? [triggerBtn] : []);
+  const prevText = triggerBtn ? triggerBtn.textContent : '';
+
+  groupBtns.forEach((b) => {
+    b.disabled = true;
+  });
+  if (triggerBtn && busyLabel) {
+    triggerBtn.textContent = busyLabel;
+  }
+
+  try {
+    return await fn();
+  } finally {
+    groupBtns.forEach((b) => {
+      if (b.isConnected) b.disabled = false;
+    });
+    if (triggerBtn && triggerBtn.isConnected && busyLabel) {
+      triggerBtn.textContent = prevText;
+    }
+  }
+}

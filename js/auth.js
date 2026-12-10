@@ -8,7 +8,13 @@ import {
   syncRoleSessionFromShared,
   clearMatchingSharedSession
 } from './supabase.js?v=2';
-import { showToast, setAlert, getBrowserLocation } from './ui.js?v=4';
+import {
+  showToast,
+  setAlert,
+  getBrowserLocation,
+  initNetworkStatusWatcher,
+  formatFriendlyError
+} from './ui.js?v=5';
 
 export const ROLE_DASHBOARDS = {
   restaurant: 'restaurant.html',
@@ -102,6 +108,7 @@ export async function fetchCurrentProfile(userId) {
  * Returns { sb, user, profile } or redirects / renders setup notice.
  */
 export async function requireRoleSession(allowedRoles, bannerEl = null) {
+  initNetworkStatusWatcher();
   const sb = getSupabaseClient();
   if (!sb) {
     if (bannerEl) renderSupabaseConfigBanner(bannerEl);
@@ -119,7 +126,7 @@ export async function requireRoleSession(allowedRoles, bannerEl = null) {
   try {
     profile = await fetchCurrentProfile(user.id);
   } catch (err) {
-    showToast(err.message || 'Unable to load profile.', 'error');
+    showToast(formatFriendlyError(err, 'Unable to load your profile.'), 'error');
     return null;
   }
 
@@ -139,6 +146,13 @@ export async function requireRoleSession(allowedRoles, bannerEl = null) {
     window.location.href = getDashboardUrl(profile.role);
     return null;
   }
+
+  sb.auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_OUT') {
+      clearMatchingSharedSession(user.id);
+      window.location.href = resolvePageUrl('login.html?reason=session_expired');
+    }
+  });
 
   return { sb, user, profile };
 }
@@ -175,10 +189,16 @@ export async function initLandingPage() {
 }
 
 export async function initLoginPage() {
+  initNetworkStatusWatcher();
   const banner = document.getElementById('config-banner');
   const alertBox = document.getElementById('auth-alert');
   const form = document.getElementById('login-form');
   const submitBtn = document.getElementById('login-submit');
+
+  const reason = new URLSearchParams(window.location.search).get('reason');
+  if (reason === 'session_expired') {
+    setAlert(alertBox, 'Your session ended or expired. Please sign in again to continue.', 'warning');
+  }
 
   const sb = getSupabaseClient();
   if (!sb) {
@@ -210,8 +230,12 @@ export async function initLoginPage() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     setAlert(alertBox, '');
-    const email = document.getElementById('login-email').value;
+    const email = document.getElementById('login-email').value.trim();
     const password = document.getElementById('login-password').value;
+    if (!email || !password) {
+      setAlert(alertBox, 'Enter both your email address and password.', 'warning');
+      return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.textContent = 'Signing in...';
@@ -219,7 +243,7 @@ export async function initLoginPage() {
       const { profile } = await signInUser(email, password);
       window.location.href = getDashboardUrl(profile.role);
     } catch (err) {
-      setAlert(alertBox, err.message || 'Sign in failed.', 'danger');
+      setAlert(alertBox, formatFriendlyError(err, 'Sign in failed.'), 'danger');
       submitBtn.disabled = false;
       submitBtn.textContent = 'Sign In';
     }
@@ -227,6 +251,7 @@ export async function initLoginPage() {
 }
 
 export async function initRegisterPage() {
+  initNetworkStatusWatcher();
   const banner = document.getElementById('config-banner');
   const alertBox = document.getElementById('auth-alert');
   const form = document.getElementById('register-form');
@@ -292,10 +317,23 @@ export async function initRegisterPage() {
     e.preventDefault();
     setAlert(alertBox, '');
     const role = roleInput.value;
-    const fullName = document.getElementById('reg-name').value;
-    const phone = document.getElementById('reg-phone').value;
-    const email = document.getElementById('reg-email').value;
+    const fullName = document.getElementById('reg-name').value.trim();
+    const phone = document.getElementById('reg-phone').value.trim();
+    const email = document.getElementById('reg-email').value.trim();
     const password = document.getElementById('reg-password').value;
+
+    if (fullName.length < 2) {
+      setAlert(alertBox, 'Please enter your full name (at least 2 characters).', 'warning');
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 7) {
+      setAlert(alertBox, 'Please enter a valid phone number (at least 7 digits).', 'warning');
+      return;
+    }
+    if (password.length < 6) {
+      setAlert(alertBox, 'Password must be at least 6 characters long.', 'warning');
+      return;
+    }
 
     const extraMeta = {};
     if (role === 'restaurant') {
@@ -304,6 +342,17 @@ export async function initRegisterPage() {
       extraMeta.restaurant_address = document.getElementById('rest-address').value.trim();
       extraMeta.latitude = Number(document.getElementById('rest-lat').value);
       extraMeta.longitude = Number(document.getElementById('rest-lon').value);
+      if (extraMeta.restaurant_name.length < 2 || extraMeta.restaurant_address.length < 3) {
+        setAlert(alertBox, 'Enter your kitchen name and pickup address.', 'warning');
+        return;
+      }
+      if (
+        !Number.isFinite(extraMeta.latitude) || extraMeta.latitude < -90 || extraMeta.latitude > 90 ||
+        !Number.isFinite(extraMeta.longitude) || extraMeta.longitude < -180 || extraMeta.longitude > 180
+      ) {
+        setAlert(alertBox, 'Enter valid GPS coordinates (latitude -90..90, longitude -180..180).', 'warning');
+        return;
+      }
     } else if (role === 'delivery') {
       extraMeta.vehicle_type = document.getElementById('deliv-vehicle').value;
       extraMeta.vehicle_number = document.getElementById('deliv-plate').value.trim();
@@ -326,7 +375,7 @@ export async function initRegisterPage() {
         applyRoleUi(role);
       }
     } catch (err) {
-      setAlert(alertBox, err.message || 'Registration failed.', 'danger');
+      setAlert(alertBox, formatFriendlyError(err, 'Registration failed.'), 'danger');
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Create Account';

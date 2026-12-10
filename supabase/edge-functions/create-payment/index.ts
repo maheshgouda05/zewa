@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     const adminClient = createClient(supabaseUrl, serviceKey);
     const { data: order, error: orderErr } = await adminClient
       .from('orders')
-      .select('id, order_code, customer_id, status, total_amount, reserved_until')
+      .select('id, order_code, customer_id, status, payment_method, total_amount, reserved_until')
       .eq('id', orderId)
       .single();
 
@@ -62,6 +62,9 @@ Deno.serve(async (req) => {
     if (order.customer_id !== userData.user.id) {
       return json(403, { error: 'Order does not belong to the signed-in user.' });
     }
+    if (order.payment_method === 'cod') {
+      return json(409, { error: 'This order is configured for Cash on Delivery.' });
+    }
     if (order.status !== 'pending_payment') {
       return json(409, { error: `Order is already in status "${order.status}".` });
     }
@@ -70,6 +73,9 @@ Deno.serve(async (req) => {
     }
 
     const amountSubunits = Math.round(Number(order.total_amount) * 100);
+    if (!Number.isFinite(amountSubunits) || amountSubunits <= 0) {
+      return json(400, { error: 'Invalid payable order amount.' });
+    }
 
     if (provider === 'razorpay') {
       const keyId = Deno.env.get('RAZORPAY_KEY_ID') ?? '';
@@ -98,7 +104,7 @@ Deno.serve(async (req) => {
         return json(502, { error: rzpOrder?.error?.description || 'Razorpay order creation failed.' });
       }
 
-      await adminClient.from('payments').upsert({
+      const { error: payUpsertErr } = await adminClient.from('payments').upsert({
         order_id: order.id,
         customer_id: order.customer_id,
         provider: 'razorpay',
@@ -107,6 +113,9 @@ Deno.serve(async (req) => {
         currency: 'INR',
         status: 'created'
       }, { onConflict: 'order_id' });
+      if (payUpsertErr) {
+        return json(500, { error: `Failed to record Razorpay payment session: ${payUpsertErr.message}` });
+      }
 
       return json(200, {
         provider: 'razorpay',
@@ -150,7 +159,7 @@ Deno.serve(async (req) => {
         return json(502, { error: session?.error?.message || 'Stripe session creation failed.' });
       }
 
-      await adminClient.from('payments').upsert({
+      const { error: payUpsertErr } = await adminClient.from('payments').upsert({
         order_id: order.id,
         customer_id: order.customer_id,
         provider: 'stripe',
@@ -159,6 +168,9 @@ Deno.serve(async (req) => {
         currency: 'INR',
         status: 'created'
       }, { onConflict: 'order_id' });
+      if (payUpsertErr) {
+        return json(500, { error: `Failed to record Stripe payment session: ${payUpsertErr.message}` });
+      }
 
       return json(200, {
         provider: 'stripe',

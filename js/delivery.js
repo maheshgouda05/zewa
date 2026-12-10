@@ -1,7 +1,7 @@
 // ============================================================================
 // ZEWA Delivery Partner Dashboard
 // ============================================================================
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=5';
 import {
   escapeHtml,
   formatCurrency,
@@ -9,8 +9,10 @@ import {
   statusBadge,
   showToast,
   getBrowserLocation,
-  wireTabs
-} from './ui.js?v=4';
+  wireTabs,
+  formatFriendlyError,
+  withButtonLock
+} from './ui.js?v=5';
 
 let sb = null;
 let currentUser = null;
@@ -62,7 +64,17 @@ async function loadAssignments() {
     .select(`
       *,
       order:orders(
-        *,
+        id,
+        order_code,
+        status,
+        fulfillment_type,
+        payment_method,
+        total_amount,
+        delivery_address,
+        delivery_latitude,
+        delivery_longitude,
+        customer_notes,
+        created_at,
         restaurant:restaurants(name, address, phone, latitude, longitude),
         customer:profiles!orders_customer_id_fkey(id, full_name, phone),
         order_items(*)
@@ -76,6 +88,16 @@ async function loadAssignments() {
   renderAssignments();
 }
 
+function buildMapsUrl(lat, lon, address) {
+  if (lat !== null && lat !== undefined && lon !== null && lon !== undefined && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lon}`)}`;
+  }
+  if (address && String(address).trim()) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(address).trim())}`;
+  }
+  return null;
+}
+
 function renderAssignmentCard(assign, isActive) {
   const order = assign.order;
   if (!order) return '';
@@ -84,6 +106,9 @@ function renderAssignmentCard(assign, isActive) {
     .map((oi) => `<li>${oi.quantity} &times; ${escapeHtml(oi.food_name)}</li>`)
     .join('');
 
+  const pickupMapUrl = buildMapsUrl(order.restaurant?.latitude, order.restaurant?.longitude, order.restaurant?.address);
+  const dropMapUrl = buildMapsUrl(order.delivery_latitude, order.delivery_longitude, order.delivery_address);
+
   let actionsHtml = '';
   if (assign.status === 'offered') {
     actionsHtml = `
@@ -91,14 +116,17 @@ function renderAssignmentCard(assign, isActive) {
       <button class="btn btn-danger btn-sm js-reject" data-id="${escapeHtml(assign.id)}" type="button">Reject</button>
     `;
   } else if (assign.status === 'accepted') {
+    const isFoodReady = order.status === 'ready_for_pickup';
     actionsHtml = `
-      <button class="btn btn-primary btn-sm js-pickup" data-id="${escapeHtml(assign.id)}" type="button">Confirm Pickup (PIN)</button>
+      <button class="btn btn-primary btn-sm js-pickup" data-id="${escapeHtml(assign.id)}" type="button" ${isFoodReady ? '' : 'disabled'}>Confirm Pickup (PIN)</button>
+      ${isFoodReady ? '' : '<span class="help-text">Waiting for kitchen to mark order Ready for Pickup.</span>'}
     `;
   } else if (assign.status === 'picked_up') {
-    if (order.status !== 'out_for_delivery') {
-      actionsHtml += `<button class="btn btn-secondary btn-sm js-out-delivery" data-id="${escapeHtml(assign.id)}" type="button">Mark Out for Delivery</button>`;
+    if (order.status === 'picked_up') {
+      actionsHtml += `<button class="btn btn-primary btn-sm js-out-delivery" data-id="${escapeHtml(assign.id)}" type="button">Start Delivery (Out for Delivery)</button>`;
+    } else if (order.status === 'out_for_delivery') {
+      actionsHtml += `<button class="btn btn-primary btn-sm js-complete" data-id="${escapeHtml(assign.id)}" type="button">Complete Delivery (Customer PIN)</button>`;
     }
-    actionsHtml += `<button class="btn btn-primary btn-sm js-complete" data-id="${escapeHtml(assign.id)}" type="button">Complete Delivery</button>`;
     actionsHtml += `<button class="btn btn-danger btn-sm js-report-misuse" data-user="${escapeHtml(order.customer?.id || '')}" data-order="${escapeHtml(order.id)}" type="button">Report No-Show / Misuse</button>`;
   }
 
@@ -111,7 +139,7 @@ function renderAssignmentCard(assign, isActive) {
             ? `<span class="badge badge-neutral" style="margin-left:8px;">${assign.distance_km} km from pickup</span>`
             : ''}
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           ${statusBadge(assign.status)}
           ${statusBadge(order.status)}
         </div>
@@ -123,6 +151,7 @@ function renderAssignmentCard(assign, isActive) {
           <div><strong>${escapeHtml(order.restaurant?.name || 'Kitchen')}</strong></div>
           <div class="help-text">${escapeHtml(order.restaurant?.address || '')}</div>
           <div class="help-text">${escapeHtml(order.restaurant?.phone || '')}</div>
+          ${pickupMapUrl ? `<div style="margin-top:4px;"><a class="help-text" href="${escapeHtml(pickupMapUrl)}" target="_blank" rel="noopener noreferrer" style="font-weight:600; color:var(--brand);">Open Pickup in Maps &rarr;</a></div>` : ''}
         </div>
 
         <div>
@@ -130,6 +159,7 @@ function renderAssignmentCard(assign, isActive) {
           <div><strong>${escapeHtml(order.customer?.full_name || 'Customer')}</strong></div>
           <div class="help-text">${escapeHtml(order.delivery_address || 'No address')}</div>
           <div class="help-text">${escapeHtml(order.customer?.phone || '')}</div>
+          ${dropMapUrl ? `<div style="margin-top:4px;"><a class="help-text" href="${escapeHtml(dropMapUrl)}" target="_blank" rel="noopener noreferrer" style="font-weight:600; color:var(--brand);">Open Drop in Maps &rarr;</a></div>` : ''}
         </div>
 
         <div>
@@ -191,94 +221,86 @@ function renderAssignments() {
     btn.addEventListener('click', () => {
       const pin = window.prompt('Enter the 6-digit pickup PIN shown by the restaurant:');
       if (pin === null) return;
-      updateDeliveryStatus(btn.dataset.id, 'picked_up', pin, btn);
+      const cleanPin = pin.trim();
+      if (!/^\d{6}$/.test(cleanPin)) {
+        showToast('Enter a valid 6-digit numeric Pickup PIN.', 'warning');
+        return;
+      }
+      updateDeliveryStatus(btn.dataset.id, 'picked_up', cleanPin, null, btn);
     })
   );
   activeEl.querySelectorAll('.js-out-delivery').forEach((btn) =>
-    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'out_for_delivery', null, btn))
+    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'out_for_delivery', null, null, btn))
   );
   activeEl.querySelectorAll('.js-complete').forEach((btn) =>
-    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'delivered', null, btn))
+    btn.addEventListener('click', () => {
+      const deliveryPin = window.prompt('Ask the customer for their 6-digit Delivery PIN to confirm delivery:');
+      if (deliveryPin === null) return;
+      const cleanDeliveryPin = deliveryPin.trim();
+      if (!/^\d{6}$/.test(cleanDeliveryPin)) {
+        showToast('Enter the customer\'s valid 6-digit numeric Delivery PIN.', 'warning');
+        return;
+      }
+      updateDeliveryStatus(btn.dataset.id, 'delivered', null, cleanDeliveryPin, btn);
+    })
   );
   activeEl.querySelectorAll('.js-report-misuse').forEach((btn) =>
     btn.addEventListener('click', async () => {
       const reason = window.prompt('Describe the customer no-show or misuse:');
-      if (!reason) return;
-      try {
-        const { error } = await sb.rpc('report_user_misuse', {
-          p_reported_user_id: btn.dataset.user,
-          p_order_id: btn.dataset.order,
-          p_reason: reason
-        });
-        if (error) throw error;
-        showToast('Misuse report submitted to administrators.', 'success');
-      } catch (err) {
-        showToast(err.message || 'Unable to submit report.', 'error');
-      }
+      if (!reason || !reason.trim()) return;
+      await withButtonLock(btn, 'Reporting...', async () => {
+        try {
+          const { error } = await sb.rpc('report_user_misuse', {
+            p_reported_user_id: btn.dataset.user,
+            p_order_id: btn.dataset.order,
+            p_reason: reason.trim()
+          });
+          if (error) throw error;
+          showToast('Misuse report submitted to administrators.', 'success');
+        } catch (err) {
+          showToast(formatFriendlyError(err, 'Unable to submit report.'), 'error');
+        }
+      });
     })
   );
 }
 
 async function respondAssignment(assignmentId, accept, reason = null, triggerBtn = null) {
-  if (triggerBtn?.disabled) return;
-  const card = triggerBtn?.closest('.order-card');
-  const cardButtons = card ? Array.from(card.querySelectorAll('button')) : [];
-  const prevText = triggerBtn ? triggerBtn.textContent : '';
-  cardButtons.forEach((b) => {
-    b.disabled = true;
-  });
-  if (triggerBtn) {
-    triggerBtn.textContent = accept ? 'Accepting...' : 'Rejecting...';
-  }
-  try {
-    const { error } = await sb.rpc('respond_to_delivery_assignment', {
-      p_assignment_id: assignmentId,
-      p_accept: accept,
-      p_reason: reason
-    });
-    if (error) throw error;
-    showToast(accept ? 'Delivery accepted!' : 'Delivery rejected and reassigned.', 'success');
-    await Promise.all([loadPartner(), loadAssignments()]);
-  } catch (err) {
-    showToast(err.message || 'Failed to respond to assignment.', 'error');
-    cardButtons.forEach((b) => {
-      b.disabled = false;
-    });
-    if (triggerBtn) {
-      triggerBtn.textContent = prevText;
+  await withButtonLock(triggerBtn, accept ? 'Accepting...' : 'Rejecting...', async () => {
+    try {
+      const { error } = await sb.rpc('respond_to_delivery_assignment', {
+        p_assignment_id: assignmentId,
+        p_accept: accept,
+        p_reason: reason
+      });
+      if (error) throw error;
+      showToast(accept ? 'Delivery accepted!' : 'Delivery rejected and passed to next partner.', 'success');
+      await Promise.all([loadPartner(), loadAssignments()]);
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Failed to respond to assignment.'), 'error');
     }
-  }
+  });
 }
 
-async function updateDeliveryStatus(assignmentId, newStatus, pickupCode = null, triggerBtn = null) {
-  if (triggerBtn?.disabled) return;
-  const card = triggerBtn?.closest('.order-card');
-  const cardButtons = card ? Array.from(card.querySelectorAll('button')) : [];
-  const prevText = triggerBtn ? triggerBtn.textContent : '';
-  cardButtons.forEach((b) => {
-    b.disabled = true;
-  });
-  if (triggerBtn) {
-    triggerBtn.textContent = 'Updating...';
-  }
-  try {
-    const { error } = await sb.rpc('update_delivery_status', {
-      p_assignment_id: assignmentId,
-      p_new_status: newStatus,
-      p_pickup_code: pickupCode
-    });
-    if (error) throw error;
-    showToast(`Delivery marked as ${newStatus.replaceAll('_', ' ')}.`, 'success');
-    await Promise.all([loadPartner(), loadAssignments()]);
-  } catch (err) {
-    showToast(err.message || 'Could not update delivery status.', 'error');
-    cardButtons.forEach((b) => {
-      b.disabled = false;
-    });
-    if (triggerBtn) {
-      triggerBtn.textContent = prevText;
+async function updateDeliveryStatus(assignmentId, newStatus, pickupCode = null, deliveryCode = null, triggerBtn = null) {
+  await withButtonLock(triggerBtn, 'Updating...', async () => {
+    try {
+      const { error } = await sb.rpc('update_delivery_status', {
+        p_assignment_id: assignmentId,
+        p_new_status: newStatus,
+        p_pickup_code: pickupCode,
+        p_delivery_code: deliveryCode
+      });
+      if (error) throw error;
+      const msg = newStatus === 'delivered'
+        ? 'Delivery completed!'
+        : `Delivery marked as ${newStatus.replaceAll('_', ' ')}.`;
+      showToast(msg, 'success');
+      await Promise.all([loadPartner(), loadAssignments()]);
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Could not update delivery status.'), 'error');
     }
-  }
+  });
 }
 
 function setupEventHandlers() {
@@ -321,14 +343,16 @@ function setupEventHandlers() {
     await Promise.all([loadPartner(), loadAssignments()]);
   }
 
-  document.getElementById('update-gps-btn').addEventListener('click', async () => {
-    try {
-      const coords = await getBrowserLocation();
-      await savePartnerCoords(coords.latitude, coords.longitude);
-      showToast('GPS location updated.', 'success');
-    } catch (err) {
-      showToast(err.message || 'Could not update location.', 'warning');
-    }
+  document.getElementById('update-gps-btn').addEventListener('click', async (ev) => {
+    await withButtonLock(ev.currentTarget, 'Updating GPS...', async () => {
+      try {
+        const coords = await getBrowserLocation();
+        await savePartnerCoords(coords.latitude, coords.longitude);
+        showToast('GPS location updated.', 'success');
+      } catch (err) {
+        showToast(formatFriendlyError(err, 'Could not update location.'), 'warning');
+      }
+    });
   });
 }
 
@@ -338,6 +362,11 @@ function subscribeRealtime() {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'delivery_assignments', filter: `partner_id=eq.${partner.id}` },
+      () => Promise.all([loadPartner(), loadAssignments()])
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'orders', filter: `delivery_partner_id=eq.${partner.id}` },
       () => Promise.all([loadPartner(), loadAssignments()])
     )
     .subscribe();

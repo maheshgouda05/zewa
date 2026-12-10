@@ -538,6 +538,20 @@ textarea {
 }
 
 @media (max-width: 600px) {
+  .topbar-inner {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  .btn-sm {
+    min-height: 36px;
+    padding: 7px 12px;
+  }
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
   .form-row {
     grid-template-columns: 1fr;
   }

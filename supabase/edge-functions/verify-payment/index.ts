@@ -75,7 +75,7 @@ Deno.serve(async (req) => {
     const adminClient = createClient(supabaseUrl, serviceKey);
     const { data: order, error: orderErr } = await adminClient
       .from('orders')
-      .select('id, customer_id, total_amount')
+      .select('id, customer_id, status, payment_method, total_amount')
       .eq('id', orderId)
       .single();
 
@@ -85,7 +85,21 @@ Deno.serve(async (req) => {
     if (order.customer_id !== userData.user.id) {
       return json(403, { error: 'Order does not belong to the signed-in user.' });
     }
+    if (order.payment_method === 'cod') {
+      return json(409, { error: 'This order is Cash on Delivery.' });
+    }
 
+    const { data: paymentRecord } = await adminClient
+      .from('payments')
+      .select('provider, provider_order_id, status')
+      .eq('order_id', orderId)
+      .maybeSingle();
+
+    if (!paymentRecord || paymentRecord.provider !== provider || paymentRecord.provider_order_id !== providerOrderId) {
+      return json(400, { error: 'Payment session does not match this order.' });
+    }
+
+    const expectedSubunits = Math.round(Number(order.total_amount) * 100);
     let verifiedAmount = Number(order.total_amount);
     let currency = 'INR';
     let metadata: Record<string, unknown> = {};
@@ -105,13 +119,22 @@ Deno.serve(async (req) => {
         return json(400, { error: 'Invalid Razorpay payment signature.' });
       }
 
-      // Cross-check payment status & amount directly with Razorpay API
+      // Cross-check payment status, linked order_id, currency & amount directly with Razorpay API
       const rzpRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(providerPaymentId)}`, {
         headers: { Authorization: `Basic ${btoa(`${keyId}:${keySecret}`)}` }
       });
       const rzpPay = await rzpRes.json();
       if (!rzpRes.ok || !['captured', 'authorized'].includes(rzpPay.status)) {
         return json(402, { error: 'Razorpay payment is not captured or authorized.' });
+      }
+      if (rzpPay.order_id && rzpPay.order_id !== providerOrderId) {
+        return json(400, { error: 'Razorpay payment belongs to a different order.' });
+      }
+      if (Math.round(Number(rzpPay.amount)) !== expectedSubunits) {
+        return json(400, { error: 'Razorpay payment amount does not match order total.' });
+      }
+      if (String(rzpPay.currency || 'INR').toUpperCase() !== 'INR') {
+        return json(400, { error: 'Unexpected payment currency.' });
       }
 
       verifiedAmount = Number(rzpPay.amount) / 100;
@@ -129,6 +152,12 @@ Deno.serve(async (req) => {
       const session = await stripeRes.json();
       if (!stripeRes.ok || session.payment_status !== 'paid') {
         return json(402, { error: 'Stripe payment has not been completed.' });
+      }
+      if (session.metadata?.zewa_order_id && session.metadata.zewa_order_id !== orderId) {
+        return json(400, { error: 'Stripe session does not match this order.' });
+      }
+      if (Math.round(Number(session.amount_total)) !== expectedSubunits) {
+        return json(400, { error: 'Stripe payment amount does not match order total.' });
       }
 
       providerPaymentId = String(session.payment_intent || session.id);
