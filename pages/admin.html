@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Dashboard – ZEWA</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/dashboard.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../index.html">
+        <img src="../assets/icons/zewa-mark.svg" alt="ZEWA">
+        <span>ZEWA</span>
+        <span class="brand-tag">Admin</span>
+      </a>
+      <nav class="nav-actions">
+        <span id="nav-user-name" class="help-text"></span>
+        <button id="signout-btn" class="btn btn-secondary btn-sm" type="button">Sign Out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="dash-shell">
+    <div id="config-banner" class="hidden"></div>
+
+    <div class="dash-header">
+      <div>
+        <h1>Marketplace Administration</h1>
+        <p>Monitor users, partner operations, orders, and misuse enforcement.</p>
+      </div>
+      <div class="dash-header-actions">
+        <button id="refresh-admin-btn" class="btn btn-secondary btn-sm" type="button">Refresh Data</button>
+      </div>
+    </div>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Registered Users</div>
+        <div id="stat-users" class="stat-value">0</div>
+        <div id="stat-users-sub" class="stat-sub">0 kitchens • 0 delivery</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Active / Completed Orders</div>
+        <div id="stat-orders" class="stat-value">0 / 0</div>
+        <div id="stat-portions" class="stat-sub">0 portions rescued</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Cancelled / No-Show</div>
+        <div id="stat-cancelled" class="stat-value">0</div>
+        <div id="stat-reports-sub" class="stat-sub">0 open misuse reports</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Verified Payments</div>
+        <div id="stat-revenue" class="stat-value">₹0.00</div>
+        <div id="stat-listings-sub" class="stat-sub">0 live food listings</div>
+      </div>
+    </section>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-orders" type="button">Active &amp; Completed Orders</button>
+      <button class="tab-btn" data-tab="tab-cancelled" type="button">Cancelled &amp; No-Shows</button>
+      <button class="tab-btn" data-tab="tab-misuse" type="button">Misuse &amp; Restrictions</button>
+      <button class="tab-btn" data-tab="tab-users" type="button">Users</button>
+      <button class="tab-btn" data-tab="tab-partners" type="button">Restaurants &amp; Delivery</button>
+    </div>
+
+    <section id="tab-orders" class="tab-panel active">
+      <div id="admin-orders-wrap" class="loading-box"><div class="spinner"></div>Loading orders...</div>
+    </section>
+
+    <section id="tab-cancelled" class="tab-panel">
+      <div id="admin-cancelled-wrap" class="loading-box"><div class="spinner"></div>Loading cancellations...</div>
+    </section>
+
+    <section id="tab-misuse" class="tab-panel">
+      <div id="admin-misuse-wrap" class="loading-box"><div class="spinner"></div>Loading misuse reports...</div>
+    </section>
+
+    <section id="tab-users" class="tab-panel">
+      <div id="admin-users-wrap" class="loading-box"><div class="spinner"></div>Loading users...</div>
+    </section>
+
+    <section id="tab-partners" class="tab-panel">
+      <div style="display:grid; gap:20px;">
+        <div>
+          <h2 style="font-size:1.1rem; margin:0 0 10px;">Restaurants &amp; Food Carts</h2>
+          <div id="admin-restaurants-wrap" class="loading-box"><div class="spinner"></div>Loading kitchens...</div>
+        </div>
+        <div>
+          <h2 style="font-size:1.1rem; margin:0 0 10px;">Delivery Partners</h2>
+          <div id="admin-delivery-wrap" class="loading-box"><div class="spinner"></div>Loading delivery partners...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="../js/admin.js"></script>
+</body>
+</html>

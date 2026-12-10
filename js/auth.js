@@ -1,0 +1,313 @@
+// ============================================================================
+// ZEWA Role-Based Authentication & Session Helpers
+// ============================================================================
+import { requireSupabase, getSupabaseClient, renderSupabaseConfigBanner } from './supabase.js';
+import { showToast, setAlert, getBrowserLocation } from './ui.js';
+
+export const ROLE_DASHBOARDS = {
+  restaurant: 'restaurant.html',
+  customer: 'customer.html',
+  delivery: 'delivery.html',
+  admin: 'admin.html'
+};
+
+export function resolvePageUrl(pageFile) {
+  const inPagesDir = window.location.pathname.includes('/pages/');
+  if (pageFile === 'index.html') {
+    return inPagesDir ? '../index.html' : './index.html';
+  }
+  return inPagesDir ? `./${pageFile}` : `./pages/${pageFile}`;
+}
+
+export function getDashboardUrl(role) {
+  const file = ROLE_DASHBOARDS[role] || 'customer.html';
+  return resolvePageUrl(file);
+}
+
+export async function signUpUser({ email, password, fullName, phone, role, extraMeta = {} }) {
+  const sb = requireSupabase();
+  if (!['customer', 'restaurant', 'delivery'].includes(role)) {
+    throw new Error('Please choose a valid account role.');
+  }
+
+  const { data, error } = await sb.auth.signUp({
+    email: email.trim(),
+    password,
+    options: {
+      data: {
+        full_name: fullName.trim(),
+        phone: phone ? phone.trim() : null,
+        role,
+        ...extraMeta
+      }
+    }
+  });
+
+  if (error) throw error;
+  return data;
+}
+
+export async function signInUser(email, password) {
+  const sb = requireSupabase();
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: email.trim(),
+    password
+  });
+  if (error) throw error;
+
+  const profile = await fetchCurrentProfile(data.user.id);
+  if (!profile) {
+    throw new Error('User profile not found. Ensure supabase/functions.sql triggers are installed.');
+  }
+  if (!profile.is_active) {
+    await sb.auth.signOut();
+    throw new Error('This account is suspended. Contact an administrator.');
+  }
+  return { user: data.user, profile };
+}
+
+export async function signOutUser() {
+  const sb = getSupabaseClient();
+  if (sb) {
+    await sb.auth.signOut();
+  }
+  window.location.href = resolvePageUrl('login.html');
+}
+
+export async function fetchCurrentProfile(userId) {
+  const sb = requireSupabase();
+  const { data, error } = await sb
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Protects a role dashboard page. Verifies Supabase session + matching role.
+ * Returns { sb, user, profile } or redirects / renders setup notice.
+ */
+export async function requireRoleSession(allowedRoles, bannerEl = null) {
+  const sb = getSupabaseClient();
+  if (!sb) {
+    if (bannerEl) renderSupabaseConfigBanner(bannerEl);
+    return null;
+  }
+
+  const { data: sessionData, error: sessionErr } = await sb.auth.getSession();
+  if (sessionErr || !sessionData.session) {
+    window.location.href = resolvePageUrl('login.html');
+    return null;
+  }
+
+  const user = sessionData.session.user;
+  let profile = null;
+  try {
+    profile = await fetchCurrentProfile(user.id);
+  } catch (err) {
+    showToast(err.message || 'Unable to load profile.', 'error');
+    return null;
+  }
+
+  if (!profile) {
+    showToast('Profile record missing for this user.', 'error');
+    return null;
+  }
+
+  if (!profile.is_active) {
+    await sb.auth.signOut();
+    window.location.href = resolvePageUrl('login.html');
+    return null;
+  }
+
+  if (allowedRoles && !allowedRoles.includes(profile.role)) {
+    window.location.href = getDashboardUrl(profile.role);
+    return null;
+  }
+
+  return { sb, user, profile };
+}
+
+export function bindSignOutButton(buttonEl) {
+  if (!buttonEl) return;
+  buttonEl.addEventListener('click', () => signOutUser());
+}
+
+export async function initLandingPage() {
+  const banner = document.getElementById('config-banner');
+  const navActions = document.getElementById('landing-nav-actions');
+  const sb = getSupabaseClient();
+  if (!sb) {
+    renderSupabaseConfigBanner(banner);
+    return;
+  }
+
+  const { data } = await sb.auth.getSession();
+  if (!data?.session) return;
+
+  try {
+    const profile = await fetchCurrentProfile(data.session.user.id);
+    if (profile && navActions) {
+      navActions.innerHTML = `
+        <a class="btn btn-primary" href="${getDashboardUrl(profile.role)}">Open ${profile.role} Dashboard</a>
+        <button id="landing-signout-btn" class="btn btn-secondary" type="button">Sign Out</button>
+      `;
+      bindSignOutButton(document.getElementById('landing-signout-btn'));
+    }
+  } catch {
+    // Keep public navigation if profile lookup fails
+  }
+}
+
+export async function initLoginPage() {
+  const banner = document.getElementById('config-banner');
+  const alertBox = document.getElementById('auth-alert');
+  const form = document.getElementById('login-form');
+  const submitBtn = document.getElementById('login-submit');
+
+  const sb = getSupabaseClient();
+  if (!sb) {
+    renderSupabaseConfigBanner(banner);
+  } else {
+    const { data } = await sb.auth.getSession();
+    if (data?.session) {
+      try {
+        const profile = await fetchCurrentProfile(data.session.user.id);
+        if (profile && profile.is_active) {
+          window.location.href = getDashboardUrl(profile.role);
+          return;
+        }
+      } catch {
+        // Stay on login page
+      }
+    }
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAlert(alertBox, '');
+    const email = document.getElementById('login-email').value;
+    const password = document.getElementById('login-password').value;
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Signing in...';
+    try {
+      const { profile } = await signInUser(email, password);
+      window.location.href = getDashboardUrl(profile.role);
+    } catch (err) {
+      setAlert(alertBox, err.message || 'Sign in failed.', 'danger');
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Sign In';
+    }
+  });
+}
+
+export async function initRegisterPage() {
+  const banner = document.getElementById('config-banner');
+  const alertBox = document.getElementById('auth-alert');
+  const form = document.getElementById('register-form');
+  const submitBtn = document.getElementById('register-submit');
+  const roleInput = document.getElementById('register-role');
+  const roleButtons = document.querySelectorAll('.role-option');
+  const restaurantFields = document.getElementById('restaurant-extra-fields');
+  const deliveryFields = document.getElementById('delivery-extra-fields');
+  const detectGeoBtn = document.getElementById('detect-restaurant-geo');
+
+  const sb = getSupabaseClient();
+  if (!sb) {
+    renderSupabaseConfigBanner(banner);
+  }
+
+  function applyRoleUi(role) {
+    roleInput.value = role;
+    roleButtons.forEach((b) => b.classList.toggle('active', b.dataset.role === role));
+    restaurantFields.classList.toggle('hidden', role !== 'restaurant');
+    deliveryFields.classList.toggle('hidden', role !== 'delivery');
+
+    const restName = document.getElementById('rest-name');
+    const restAddr = document.getElementById('rest-address');
+    const restLat = document.getElementById('rest-lat');
+    const restLon = document.getElementById('rest-lon');
+    const required = role === 'restaurant';
+    [restName, restAddr, restLat, restLon].forEach((el) => {
+      if (el) el.required = required;
+    });
+  }
+
+  // Honor ?role=restaurant|delivery|customer query param
+  const urlRole = new URLSearchParams(window.location.search).get('role');
+  if (['customer', 'restaurant', 'delivery'].includes(urlRole)) {
+    applyRoleUi(urlRole);
+  } else {
+    applyRoleUi('customer');
+  }
+
+  roleButtons.forEach((btn) => {
+    btn.addEventListener('click', () => applyRoleUi(btn.dataset.role));
+  });
+
+  if (detectGeoBtn) {
+    detectGeoBtn.addEventListener('click', async () => {
+      detectGeoBtn.disabled = true;
+      detectGeoBtn.textContent = 'Detecting...';
+      try {
+        const coords = await getBrowserLocation();
+        document.getElementById('rest-lat').value = coords.latitude;
+        document.getElementById('rest-lon').value = coords.longitude;
+        showToast('Coordinates filled from your browser location.', 'success');
+      } catch (err) {
+        showToast(err.message, 'warning');
+      } finally {
+        detectGeoBtn.disabled = false;
+        detectGeoBtn.textContent = 'Use Current Location';
+      }
+    });
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAlert(alertBox, '');
+    const role = roleInput.value;
+    const fullName = document.getElementById('reg-name').value;
+    const phone = document.getElementById('reg-phone').value;
+    const email = document.getElementById('reg-email').value;
+    const password = document.getElementById('reg-password').value;
+
+    const extraMeta = {};
+    if (role === 'restaurant') {
+      extraMeta.restaurant_name = document.getElementById('rest-name').value.trim();
+      extraMeta.business_type = document.getElementById('rest-type').value;
+      extraMeta.restaurant_address = document.getElementById('rest-address').value.trim();
+      extraMeta.latitude = Number(document.getElementById('rest-lat').value);
+      extraMeta.longitude = Number(document.getElementById('rest-lon').value);
+    } else if (role === 'delivery') {
+      extraMeta.vehicle_type = document.getElementById('deliv-vehicle').value;
+      extraMeta.vehicle_number = document.getElementById('deliv-plate').value.trim();
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Creating account...';
+    try {
+      const result = await signUpUser({ email, password, fullName, phone, role, extraMeta });
+      if (result.session) {
+        window.location.href = getDashboardUrl(role);
+      } else {
+        setAlert(
+          alertBox,
+          'Account created. Please check your email to confirm your address before signing in.',
+          'success'
+        );
+        form.reset();
+        applyRoleUi(role);
+      }
+    } catch (err) {
+      setAlert(alertBox, err.message || 'Registration failed.', 'danger');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Create Account';
+    }
+  });
+}

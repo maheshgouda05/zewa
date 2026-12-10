@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Create Account – ZEWA</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/auth.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../index.html">
+        <img src="../assets/icons/zewa-mark.svg" alt="ZEWA">
+        <span>ZEWA</span>
+      </a>
+      <nav class="nav-actions">
+        <a class="btn btn-secondary" href="./login.html">Sign In</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="auth-page">
+    <div class="auth-card">
+      <div id="config-banner" class="hidden"></div>
+      <div class="auth-header">
+        <h1>Create your ZEWA account</h1>
+        <p>Select your role to set up the right workspace.</p>
+      </div>
+
+      <div id="auth-alert" class="hidden"></div>
+
+      <form id="register-form">
+        <input id="register-role" type="hidden" value="customer">
+
+        <div class="role-selector" role="group" aria-label="Account role">
+          <button type="button" class="role-option active" data-role="customer">Customer</button>
+          <button type="button" class="role-option" data-role="restaurant">Restaurant / Cart</button>
+          <button type="button" class="role-option" data-role="delivery">Delivery Partner</button>
+        </div>
+
+        <div class="form-group">
+          <label for="reg-name">Full Name</label>
+          <input id="reg-name" type="text" required minlength="2" placeholder="Aarav Sharma">
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="reg-email">Email</label>
+            <input id="reg-email" type="email" autocomplete="email" required placeholder="you@example.com">
+          </div>
+          <div class="form-group">
+            <label for="reg-phone">Phone Number</label>
+            <input id="reg-phone" type="tel" required placeholder="+91 98765 43210">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="reg-password">Password</label>
+          <input id="reg-password" type="password" autocomplete="new-password" required minlength="6" placeholder="Minimum 6 characters">
+        </div>
+
+        <!-- Restaurant / Food Cart Fields -->
+        <div id="restaurant-extra-fields" class="hidden">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="rest-name">Restaurant / Cart Name</label>
+              <input id="rest-name" type="text" placeholder="Green Bowl Kitchen">
+            </div>
+            <div class="form-group">
+              <label for="rest-type">Business Type</label>
+              <select id="rest-type">
+                <option value="restaurant">Restaurant</option>
+                <option value="food_cart">Food Cart</option>
+                <option value="bakery">Bakery</option>
+                <option value="cafe">Cafe</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="rest-address">Pickup Address</label>
+            <input id="rest-address" type="text" placeholder="14 MG Road, Indiranagar">
+          </div>
+
+          <div class="geo-row">
+            <span class="help-text">Location coordinates for nearby customer discovery</span>
+            <button id="detect-restaurant-geo" type="button" class="btn btn-secondary btn-sm">Use Current Location</button>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="rest-lat">Latitude</label>
+              <input id="rest-lat" type="number" step="any" placeholder="12.9716">
+            </div>
+            <div class="form-group">
+              <label for="rest-lon">Longitude</label>
+              <input id="rest-lon" type="number" step="any" placeholder="77.5946">
+            </div>
+          </div>
+        </div>
+
+        <!-- Delivery Partner Fields -->
+        <div id="delivery-extra-fields" class="hidden">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="deliv-vehicle">Vehicle Type</label>
+              <select id="deliv-vehicle">
+                <option value="bike">Motorbike</option>
+                <option value="scooter">Scooter</option>
+                <option value="bicycle">Bicycle</option>
+                <option value="car">Car</option>
+                <option value="on_foot">On Foot</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="deliv-plate">Vehicle Number (Optional)</label>
+              <input id="deliv-plate" type="text" placeholder="KA-01-AB-1234">
+            </div>
+          </div>
+        </div>
+
+        <button id="register-submit" class="btn btn-primary" type="submit" style="width: 100%;">Create Account</button>
+      </form>
+
+      <div class="auth-footer">
+        Already have an account? <a href="./login.html">Sign in</a>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { initRegisterPage } from '../js/auth.js';
+    initRegisterPage();
+  </script>
+</body>
+</html>

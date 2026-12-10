@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customer Marketplace – ZEWA</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/dashboard.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../index.html">
+        <img src="../assets/icons/zewa-mark.svg" alt="ZEWA">
+        <span>ZEWA</span>
+        <span class="brand-tag">Customer</span>
+      </a>
+      <nav class="nav-actions">
+        <span id="nav-user-name" class="help-text"></span>
+        <button id="signout-btn" class="btn btn-secondary btn-sm" type="button">Sign Out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="dash-shell">
+    <div id="config-banner" class="hidden"></div>
+    <div id="restriction-banner" class="hidden"></div>
+
+    <div class="dash-header">
+      <div>
+        <h1>Nearby Surplus Food</h1>
+        <p id="location-status-text">Allow location access to sort kitchens by distance.</p>
+      </div>
+      <div class="dash-header-actions">
+        <button id="enable-location-btn" class="btn btn-secondary btn-sm" type="button">Allow / Refresh Location</button>
+        <button id="refresh-feed-btn" class="btn btn-ghost btn-sm" type="button">Refresh Listings</button>
+      </div>
+    </div>
+
+    <!-- Active Unpaid Reservation Banner -->
+    <section id="pending-reservation-banner" class="card hidden" style="margin-bottom: 20px; border-color: var(--amber);">
+      <div class="card-body" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px;">
+        <div>
+          <strong style="color: var(--warning);">Active Inventory Hold: <span id="pending-order-code"></span></strong>
+          <div id="pending-order-details" class="help-text"></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span id="pending-countdown" class="badge badge-warning num">10:00</span>
+          <button id="pay-pending-btn" class="btn btn-amber btn-sm" type="button">Pay Now</button>
+          <button id="cancel-pending-btn" class="btn btn-secondary btn-sm" type="button">Release Hold</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-discover" type="button">Discover Food</button>
+      <button class="tab-btn" data-tab="tab-orders" type="button">My Orders &amp; Tracking</button>
+    </div>
+
+    <!-- Tab 1: Discover + Cart -->
+    <section id="tab-discover" class="tab-panel active">
+      <div class="filters-bar">
+        <input id="filter-search" type="search" placeholder="Search food, restaurant, or cart...">
+        <select id="filter-category">
+          <option value="all">All Categories</option>
+          <option value="meals">Meals</option>
+          <option value="bakery">Bakery</option>
+          <option value="snacks">Snacks</option>
+          <option value="beverages">Beverages</option>
+          <option value="desserts">Desserts</option>
+          <option value="groceries">Groceries</option>
+        </select>
+        <select id="filter-dietary">
+          <option value="all">All Dietary</option>
+          <option value="veg">Vegetarian</option>
+          <option value="vegan">Vegan</option>
+          <option value="egg">Contains Egg</option>
+          <option value="non_veg">Non-Veg</option>
+        </select>
+        <select id="filter-distance">
+          <option value="">Any Distance</option>
+          <option value="2">Within 2 km</option>
+          <option value="5">Within 5 km</option>
+          <option value="10">Within 10 km</option>
+          <option value="25">Within 25 km</option>
+        </select>
+      </div>
+
+      <div class="market-layout">
+        <div>
+          <div id="food-feed-container" class="loading-box">
+            <div class="spinner"></div>
+            Loading available surplus food...
+          </div>
+        </div>
+
+        <aside class="card cart-panel">
+          <h2>
+            <span>Your Order Cart</span>
+            <span id="cart-limit-badge" class="badge badge-neutral num">0 / 2 items</span>
+          </h2>
+          <p id="cart-restaurant-name" class="help-text" style="margin: 0 0 12px;">
+            Max 2 items per order from one kitchen.
+          </p>
+
+          <div id="cart-items-list" class="cart-items"></div>
+
+          <form id="checkout-form">
+            <div class="form-group">
+              <label for="fulfillment-type">Fulfillment</label>
+              <select id="fulfillment-type">
+                <option value="delivery">Delivery (+ ₹25.00 fee)</option>
+                <option value="pickup">Self Pickup (₹0.00 fee)</option>
+              </select>
+            </div>
+
+            <div id="delivery-address-group" class="form-group">
+              <label for="delivery-address">Delivery Address</label>
+              <input id="delivery-address" type="text" placeholder="Flat / Street / Landmark">
+            </div>
+
+            <div class="form-group">
+              <label for="order-notes">Notes (Optional)</label>
+              <input id="order-notes" type="text" placeholder="Call on arrival, no cutlery...">
+            </div>
+
+            <div class="cart-summary">
+              <div class="cart-summary-row">
+                <span>Subtotal</span>
+                <span id="summary-subtotal" class="num">₹0.00</span>
+              </div>
+              <div class="cart-summary-row">
+                <span>Delivery Fee</span>
+                <span id="summary-fee" class="num">₹0.00</span>
+              </div>
+              <div class="cart-summary-row cart-summary-total">
+                <span>Total</span>
+                <span id="summary-total" class="num">₹0.00</span>
+              </div>
+            </div>
+
+            <button id="reserve-pay-btn" class="btn btn-primary" type="submit" style="width: 100%;" disabled>
+              Reserve &amp; Proceed to Payment
+            </button>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Tab 2: My Orders -->
+    <section id="tab-orders" class="tab-panel">
+      <div id="customer-orders-container" class="loading-box">
+        <div class="spinner"></div>
+        Loading your orders...
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="../js/customer.js"></script>
+</body>
+</html>

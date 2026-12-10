@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Restaurant Dashboard – ZEWA</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/dashboard.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../index.html">
+        <img src="../assets/icons/zewa-mark.svg" alt="ZEWA">
+        <span>ZEWA</span>
+        <span class="brand-tag">Restaurant</span>
+      </a>
+      <nav class="nav-actions">
+        <span id="nav-user-name" class="help-text"></span>
+        <button id="signout-btn" class="btn btn-secondary btn-sm" type="button">Sign Out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="dash-shell">
+    <div id="config-banner" class="hidden"></div>
+
+    <div class="dash-header">
+      <div>
+        <h1 id="restaurant-title">Partner Kitchen Dashboard</h1>
+        <p id="restaurant-subtitle">Manage surplus listings, closing times, and incoming orders.</p>
+      </div>
+      <div class="dash-header-actions">
+        <label class="switch-row">
+          <input id="toggle-kitchen-open" type="checkbox">
+          <span id="kitchen-open-label">Kitchen Open</span>
+        </label>
+        <button id="edit-profile-btn" class="btn btn-secondary btn-sm" type="button">Kitchen Profile</button>
+      </div>
+    </div>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Active Listings</div>
+        <div id="stat-active-listings" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Portions Available</div>
+        <div id="stat-portions-left" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Incoming Orders</div>
+        <div id="stat-incoming-orders" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Completed Orders</div>
+        <div id="stat-completed-orders" class="stat-value">0</div>
+      </div>
+    </section>
+
+    <div id="setup-alert" class="hidden"></div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-listings" type="button">Surplus Listings</button>
+      <button class="tab-btn" data-tab="tab-incoming" type="button">Incoming Orders</button>
+      <button class="tab-btn" data-tab="tab-history" type="button">Completed &amp; Cancelled</button>
+    </div>
+
+    <!-- Tab 1: Surplus Listings -->
+    <section id="tab-listings" class="tab-panel active">
+      <div class="split-grid">
+        <div class="card">
+          <div class="card-body">
+            <h2 style="margin: 0 0 14px; font-size: 1.12rem;">Add Surplus Food</h2>
+            <form id="add-food-form">
+              <div class="form-group">
+                <label for="food-name">Food Name</label>
+                <input id="food-name" type="text" required minlength="2" placeholder="Veg Biryani Surplus Box">
+              </div>
+
+              <div class="form-group">
+                <label for="food-desc">Description</label>
+                <textarea id="food-desc" placeholder="Freshly cooked afternoon batch with raita."></textarea>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="food-category">Category</label>
+                  <select id="food-category">
+                    <option value="meals">Meals</option>
+                    <option value="bakery">Bakery</option>
+                    <option value="snacks">Snacks</option>
+                    <option value="beverages">Beverages</option>
+                    <option value="desserts">Desserts</option>
+                    <option value="groceries">Groceries</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="food-dietary">Dietary</label>
+                  <select id="food-dietary">
+                    <option value="veg">Vegetarian</option>
+                    <option value="vegan">Vegan</option>
+                    <option value="egg">Contains Egg</option>
+                    <option value="non_veg">Non-Veg</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="food-original-price">Original Price</label>
+                  <input id="food-original-price" type="number" step="0.01" min="1" required placeholder="240">
+                </div>
+                <div class="form-group">
+                  <label for="food-discount-price">Discounted Price</label>
+                  <input id="food-discount-price" type="number" step="0.01" min="1" required placeholder="120">
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="food-qty">Available Quantity</label>
+                  <input id="food-qty" type="number" min="1" step="1" required placeholder="8">
+                </div>
+                <div class="form-group">
+                  <label for="food-closing">Closing Time</label>
+                  <input id="food-closing" type="datetime-local" required>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="food-photo">Food Photo (JPG, PNG, WebP, max 5MB)</label>
+                <input id="food-photo" type="file" accept="image/jpeg,image/png,image/webp">
+              </div>
+
+              <button id="add-food-submit" class="btn btn-primary" type="submit" style="width: 100%;">Publish Food Listing</button>
+            </form>
+          </div>
+        </div>
+
+        <div>
+          <div id="food-listings-container" class="loading-box">
+            <div class="spinner"></div>
+            Loading surplus listings...
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Incoming Orders -->
+    <section id="tab-incoming" class="tab-panel">
+      <div id="incoming-orders-container" class="loading-box">
+        <div class="spinner"></div>
+        Loading incoming orders...
+      </div>
+    </section>
+
+    <!-- Tab 3: Order History -->
+    <section id="tab-history" class="tab-panel">
+      <div id="history-orders-container" class="loading-box">
+        <div class="spinner"></div>
+        Loading completed and cancelled orders...
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Edit Food Item -->
+  <div id="edit-food-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2>Edit Food Listing</h2>
+        <button id="close-edit-food-modal" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+      <form id="edit-food-form">
+        <input id="edit-food-id" type="hidden">
+        <div class="form-group">
+          <label for="edit-food-name">Food Name</label>
+          <input id="edit-food-name" type="text" required>
+        </div>
+        <div class="form-group">
+          <label for="edit-food-desc">Description</label>
+          <textarea id="edit-food-desc"></textarea>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="edit-food-orig">Original Price</label>
+            <input id="edit-food-orig" type="number" step="0.01" min="1" required>
+          </div>
+          <div class="form-group">
+            <label for="edit-food-disc">Discounted Price</label>
+            <input id="edit-food-disc" type="number" step="0.01" min="1" required>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="edit-food-qty">Available Quantity</label>
+            <input id="edit-food-qty" type="number" min="0" step="1" required>
+          </div>
+          <div class="form-group">
+            <label for="edit-food-closing">Closing Time</label>
+            <input id="edit-food-closing" type="datetime-local" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="edit-food-photo">Replace Photo (Optional)</label>
+          <input id="edit-food-photo" type="file" accept="image/jpeg,image/png,image/webp">
+        </div>
+        <button id="edit-food-submit" class="btn btn-primary" type="submit" style="width: 100%;">Save Changes</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Kitchen Profile -->
+  <div id="profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2>Kitchen Profile &amp; Location</h2>
+        <button id="close-profile-modal" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+      <form id="kitchen-profile-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="kp-name">Restaurant / Cart Name</label>
+            <input id="kp-name" type="text" required>
+          </div>
+          <div class="form-group">
+            <label for="kp-type">Business Type</label>
+            <select id="kp-type">
+              <option value="restaurant">Restaurant</option>
+              <option value="food_cart">Food Cart</option>
+              <option value="bakery">Bakery</option>
+              <option value="cafe">Cafe</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="kp-address">Address</label>
+          <input id="kp-address" type="text" required>
+        </div>
+        <div class="form-group">
+          <label for="kp-phone">Contact Phone</label>
+          <input id="kp-phone" type="tel">
+        </div>
+        <div class="geo-row">
+          <span class="help-text">Coordinates for nearby customer discovery</span>
+          <button id="kp-geo-btn" class="btn btn-secondary btn-sm" type="button">Use Current Location</button>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="kp-lat">Latitude</label>
+            <input id="kp-lat" type="number" step="any" required>
+          </div>
+          <div class="form-group">
+            <label for="kp-lon">Longitude</label>
+            <input id="kp-lon" type="number" step="any" required>
+          </div>
+        </div>
+        <button class="btn btn-primary" type="submit" style="width: 100%;">Save Kitchen Profile</button>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="../js/restaurant.js"></script>
+</body>
+</html>

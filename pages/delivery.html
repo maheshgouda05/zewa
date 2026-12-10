@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Delivery Partner Dashboard – ZEWA</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/dashboard.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../index.html">
+        <img src="../assets/icons/zewa-mark.svg" alt="ZEWA">
+        <span>ZEWA</span>
+        <span class="brand-tag">Delivery</span>
+      </a>
+      <nav class="nav-actions">
+        <span id="nav-user-name" class="help-text"></span>
+        <button id="signout-btn" class="btn btn-secondary btn-sm" type="button">Sign Out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="dash-shell">
+    <div id="config-banner" class="hidden"></div>
+
+    <div class="dash-header">
+      <div>
+        <h1>Delivery Partner Console</h1>
+        <p id="partner-location-text">Toggle online and share GPS location to receive nearby assignments.</p>
+      </div>
+      <div class="dash-header-actions">
+        <label class="switch-row">
+          <input id="toggle-available" type="checkbox">
+          <span id="available-label">Offline</span>
+        </label>
+        <button id="update-gps-btn" class="btn btn-secondary btn-sm" type="button">Update GPS Location</button>
+      </div>
+    </div>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">Status</div>
+        <div id="stat-status" class="stat-value">Offline</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Pending Offers</div>
+        <div id="stat-offers" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Completed Deliveries</div>
+        <div id="stat-completed" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Vehicle</div>
+        <div id="stat-vehicle" class="stat-value" style="font-size: 1.2rem;">—</div>
+      </div>
+    </section>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-active-deliveries" type="button">Active &amp; Offered</button>
+      <button class="tab-btn" data-tab="tab-past-deliveries" type="button">Delivery History</button>
+    </div>
+
+    <section id="tab-active-deliveries" class="tab-panel active">
+      <div id="active-assignments-container" class="loading-box">
+        <div class="spinner"></div>
+        Loading assignments...
+      </div>
+    </section>
+
+    <section id="tab-past-deliveries" class="tab-panel">
+      <div id="past-assignments-container" class="loading-box">
+        <div class="spinner"></div>
+        Loading delivery history...
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="../js/delivery.js"></script>
+</body>
+</html>
