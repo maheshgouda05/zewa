@@ -1,7 +1,7 @@
 // ============================================================================
 // ZEWA Admin Dashboard
 // ============================================================================
-import { requireRoleSession, bindSignOutButton } from './auth.js';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
 import {
   escapeHtml,
   formatCurrency,
@@ -9,7 +9,7 @@ import {
   statusBadge,
   showToast,
   wireTabs
-} from './ui.js';
+} from './ui.js?v=4';
 
 let sb = null;
 

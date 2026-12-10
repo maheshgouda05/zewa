@@ -1,7 +1,7 @@
 // ============================================================================
 // ZEWA Delivery Partner Dashboard
 // ============================================================================
-import { requireRoleSession, bindSignOutButton } from './auth.js';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
 import {
   escapeHtml,
   formatCurrency,
@@ -10,7 +10,7 @@ import {
   showToast,
   getBrowserLocation,
   wireTabs
-} from './ui.js';
+} from './ui.js?v=4';
 
 let sb = null;
 let currentUser = null;
@@ -134,7 +134,10 @@ function renderAssignmentCard(assign, isActive) {
 
         <div>
           <div class="help-text">Order Value</div>
-          <div><strong>${formatCurrency(order.total_amount)}</strong> (Paid)</div>
+          <div>
+            <strong>${formatCurrency(order.total_amount)}</strong>
+            (${order.payment_method === 'cod' ? 'Cash on Delivery – Collect Cash' : 'Paid Online'})
+          </div>
           <div class="help-text">Offered: ${escapeHtml(formatDateTime(assign.offered_at))}</div>
         </div>
       </div>
@@ -175,27 +178,27 @@ function renderAssignments() {
   }
 
   activeEl.querySelectorAll('.js-accept').forEach((btn) =>
-    btn.addEventListener('click', () => respondAssignment(btn.dataset.id, true))
+    btn.addEventListener('click', () => respondAssignment(btn.dataset.id, true, null, btn))
   );
   activeEl.querySelectorAll('.js-reject').forEach((btn) =>
     btn.addEventListener('click', () => {
       const reason = window.prompt('Reason for rejecting this delivery (optional):', 'Too far');
       if (reason === null) return;
-      respondAssignment(btn.dataset.id, false, reason);
+      respondAssignment(btn.dataset.id, false, reason, btn);
     })
   );
   activeEl.querySelectorAll('.js-pickup').forEach((btn) =>
     btn.addEventListener('click', () => {
       const pin = window.prompt('Enter the 6-digit pickup PIN shown by the restaurant:');
       if (pin === null) return;
-      updateDeliveryStatus(btn.dataset.id, 'picked_up', pin);
+      updateDeliveryStatus(btn.dataset.id, 'picked_up', pin, btn);
     })
   );
   activeEl.querySelectorAll('.js-out-delivery').forEach((btn) =>
-    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'out_for_delivery'))
+    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'out_for_delivery', null, btn))
   );
   activeEl.querySelectorAll('.js-complete').forEach((btn) =>
-    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'delivered'))
+    btn.addEventListener('click', () => updateDeliveryStatus(btn.dataset.id, 'delivered', null, btn))
   );
   activeEl.querySelectorAll('.js-report-misuse').forEach((btn) =>
     btn.addEventListener('click', async () => {
@@ -216,7 +219,17 @@ function renderAssignments() {
   );
 }
 
-async function respondAssignment(assignmentId, accept, reason = null) {
+async function respondAssignment(assignmentId, accept, reason = null, triggerBtn = null) {
+  if (triggerBtn?.disabled) return;
+  const card = triggerBtn?.closest('.order-card');
+  const cardButtons = card ? Array.from(card.querySelectorAll('button')) : [];
+  const prevText = triggerBtn ? triggerBtn.textContent : '';
+  cardButtons.forEach((b) => {
+    b.disabled = true;
+  });
+  if (triggerBtn) {
+    triggerBtn.textContent = accept ? 'Accepting...' : 'Rejecting...';
+  }
   try {
     const { error } = await sb.rpc('respond_to_delivery_assignment', {
       p_assignment_id: assignmentId,
@@ -228,10 +241,26 @@ async function respondAssignment(assignmentId, accept, reason = null) {
     await Promise.all([loadPartner(), loadAssignments()]);
   } catch (err) {
     showToast(err.message || 'Failed to respond to assignment.', 'error');
+    cardButtons.forEach((b) => {
+      b.disabled = false;
+    });
+    if (triggerBtn) {
+      triggerBtn.textContent = prevText;
+    }
   }
 }
 
-async function updateDeliveryStatus(assignmentId, newStatus, pickupCode = null) {
+async function updateDeliveryStatus(assignmentId, newStatus, pickupCode = null, triggerBtn = null) {
+  if (triggerBtn?.disabled) return;
+  const card = triggerBtn?.closest('.order-card');
+  const cardButtons = card ? Array.from(card.querySelectorAll('button')) : [];
+  const prevText = triggerBtn ? triggerBtn.textContent : '';
+  cardButtons.forEach((b) => {
+    b.disabled = true;
+  });
+  if (triggerBtn) {
+    triggerBtn.textContent = 'Updating...';
+  }
   try {
     const { error } = await sb.rpc('update_delivery_status', {
       p_assignment_id: assignmentId,
@@ -243,6 +272,12 @@ async function updateDeliveryStatus(assignmentId, newStatus, pickupCode = null) 
     await Promise.all([loadPartner(), loadAssignments()]);
   } catch (err) {
     showToast(err.message || 'Could not update delivery status.', 'error');
+    cardButtons.forEach((b) => {
+      b.disabled = false;
+    });
+    if (triggerBtn) {
+      triggerBtn.textContent = prevText;
+    }
   }
 }
 
@@ -270,22 +305,26 @@ function setupEventHandlers() {
     }
   });
 
+  async function savePartnerCoords(latitude, longitude) {
+    const { error } = await sb
+      .from('delivery_partners')
+      .update({
+        current_latitude: latitude,
+        current_longitude: longitude,
+        last_location_at: new Date().toISOString()
+      })
+      .eq('id', partner.id);
+    if (error) throw error;
+    if (partner.is_available) {
+      await sb.rpc('claim_available_assignments_for_partner');
+    }
+    await Promise.all([loadPartner(), loadAssignments()]);
+  }
+
   document.getElementById('update-gps-btn').addEventListener('click', async () => {
     try {
       const coords = await getBrowserLocation();
-      const { error } = await sb
-        .from('delivery_partners')
-        .update({
-          current_latitude: coords.latitude,
-          current_longitude: coords.longitude,
-          last_location_at: new Date().toISOString()
-        })
-        .eq('id', partner.id);
-      if (error) throw error;
-      if (partner.is_available) {
-        await sb.rpc('claim_available_assignments_for_partner');
-      }
-      await Promise.all([loadPartner(), loadAssignments()]);
+      await savePartnerCoords(coords.latitude, coords.longitude);
       showToast('GPS location updated.', 'success');
     } catch (err) {
       showToast(err.message || 'Could not update location.', 'warning');
@@ -316,6 +355,10 @@ async function init() {
   setupEventHandlers();
   try {
     await loadPartner();
+    if (partner.is_available && !partner.active_order_id) {
+      await sb.rpc('claim_available_assignments_for_partner');
+      await loadPartner();
+    }
     await loadAssignments();
     subscribeRealtime();
   } catch (err) {

@@ -467,6 +467,9 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 5. ATOMIC FOOD RESERVATION & ORDER CREATION (MAX 2 ITEMS PER ORDER)
 -- ----------------------------------------------------------------------------
+-- Drop previous 7-argument overload if present so PostgREST RPC resolution is unambiguous
+DROP FUNCTION IF EXISTS public.reserve_food_for_order(uuid, jsonb, text, text, double precision, double precision, text);
+
 CREATE OR REPLACE FUNCTION public.reserve_food_for_order(
   p_restaurant_id uuid,
   p_items jsonb, -- Array of { "food_item_id": uuid, "quantity": int }
@@ -474,7 +477,8 @@ CREATE OR REPLACE FUNCTION public.reserve_food_for_order(
   p_delivery_address text DEFAULT NULL,
   p_delivery_lat double precision DEFAULT NULL,
   p_delivery_lon double precision DEFAULT NULL,
-  p_customer_notes text DEFAULT NULL
+  p_customer_notes text DEFAULT NULL,
+  p_payment_method text DEFAULT 'online'
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -492,7 +496,9 @@ DECLARE
   v_order_id uuid;
   v_order_code text;
   v_pickup_code text;
-  v_expires_at timestamptz := now() + interval '10 minutes';
+  v_is_cod boolean := (lower(coalesce(p_payment_method, 'online')) = 'cod');
+  v_expires_at timestamptz := CASE WHEN lower(coalesce(p_payment_method, 'online')) = 'cod' THEN NULL ELSE now() + interval '10 minutes' END;
+  v_assigned_partner uuid := NULL;
   v_rest public.restaurants%ROWTYPE;
   v_item jsonb;
   v_food public.food_items%ROWTYPE;
@@ -504,6 +510,10 @@ DECLARE
 BEGIN
   IF v_customer_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required.';
+  END IF;
+
+  IF lower(coalesce(p_payment_method, 'online')) NOT IN ('online', 'cod') THEN
+    RAISE EXCEPTION 'Invalid payment method. Choose online or cod.';
   END IF;
 
   SELECT role INTO v_role FROM public.profiles WHERE id = v_customer_id;
@@ -529,7 +539,7 @@ BEGIN
   LIMIT 1;
 
   IF v_existing_pending IS NOT NULL THEN
-    RAISE EXCEPTION 'You already have an unpaid reservation awaiting payment. Please complete or cancel it first.';
+    RAISE EXCEPTION 'You already have an unpaid reservation awaiting payment. Please complete, switch to COD, or cancel it first.';
   END IF;
 
   IF p_fulfillment_type NOT IN ('delivery', 'pickup') THEN
@@ -570,15 +580,18 @@ BEGIN
 
   -- Create shell order first so order_items & reservations can link to it
   INSERT INTO public.orders (
-    order_code, pickup_code, customer_id, restaurant_id, fulfillment_type,
+    order_code, pickup_code, customer_id, restaurant_id, fulfillment_type, payment_method,
     status, total_items, subtotal_amount, delivery_fee, total_amount,
-    delivery_address, delivery_latitude, delivery_longitude, customer_notes, reserved_until
+    delivery_address, delivery_latitude, delivery_longitude, customer_notes, reserved_until, confirmed_at
   )
   VALUES (
     v_order_code, v_pickup_code, v_customer_id, p_restaurant_id, p_fulfillment_type,
-    'pending_payment', v_total_qty, 0, v_delivery_fee, 0,
+    CASE WHEN v_is_cod THEN 'cod' ELSE 'online' END,
+    CASE WHEN v_is_cod THEN 'confirmed' ELSE 'pending_payment' END,
+    v_total_qty, 0, v_delivery_fee, 0,
     nullif(trim(p_delivery_address), ''), p_delivery_lat, p_delivery_lon,
-    nullif(trim(p_customer_notes), ''), v_expires_at
+    nullif(trim(p_customer_notes), ''), v_expires_at,
+    CASE WHEN v_is_cod THEN now() ELSE NULL END
   )
   RETURNING id INTO v_order_id;
 
@@ -622,11 +635,11 @@ BEGIN
     v_line_total := round(v_unit_price * v_qty, 2);
     v_subtotal := v_subtotal + v_line_total;
 
-    -- Atomically move inventory from available to reserved
+    -- Atomically move inventory (for COD, commit immediately; for online, hold in reserved_quantity)
     UPDATE public.food_items
     SET
       available_quantity = available_quantity - v_qty,
-      reserved_quantity = reserved_quantity + v_qty
+      reserved_quantity = CASE WHEN v_is_cod THEN reserved_quantity ELSE reserved_quantity + v_qty END
     WHERE id = v_food_id;
 
     INSERT INTO public.order_items (
@@ -642,7 +655,9 @@ BEGIN
       order_id, customer_id, food_item_id, quantity, status, expires_at
     )
     VALUES (
-      v_order_id, v_customer_id, v_food_id, v_qty, 'active', v_expires_at
+      v_order_id, v_customer_id, v_food_id, v_qty,
+      CASE WHEN v_is_cod THEN 'confirmed' ELSE 'active' END,
+      coalesce(v_expires_at, now())
     );
   END LOOP;
 
@@ -652,14 +667,117 @@ BEGIN
   SET subtotal_amount = v_subtotal, total_amount = v_total
   WHERE id = v_order_id;
 
+  IF v_is_cod THEN
+    INSERT INTO public.payments (
+      order_id, customer_id, provider, amount, currency, status
+    )
+    VALUES (
+      v_order_id, v_customer_id, 'cod', v_total, 'INR', 'cod_pending'
+    );
+
+    IF p_fulfillment_type = 'delivery' THEN
+      v_assigned_partner := public.assign_nearest_delivery_partner(v_order_id);
+    END IF;
+  END IF;
+
   RETURN jsonb_build_object(
     'order_id', v_order_id,
     'order_code', v_order_code,
+    'pickup_code', CASE WHEN v_is_cod THEN v_pickup_code ELSE NULL END,
+    'payment_method', CASE WHEN v_is_cod THEN 'cod' ELSE 'online' END,
+    'status', CASE WHEN v_is_cod THEN 'confirmed' ELSE 'pending_payment' END,
     'total_items', v_total_qty,
     'subtotal_amount', v_subtotal,
     'delivery_fee', v_delivery_fee,
     'total_amount', v_total,
-    'reserved_until', v_expires_at
+    'reserved_until', v_expires_at,
+    'assigned_partner_id', v_assigned_partner
+  );
+END;
+$$;
+
+-- Allows a customer with an active pending_payment order to confirm it via Cash on Delivery
+CREATE OR REPLACE FUNCTION public.confirm_cod_for_pending_order(p_order_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_caller uuid := auth.uid();
+  v_order public.orders%ROWTYPE;
+  v_res record;
+  v_food public.food_items%ROWTYPE;
+  v_assigned_partner uuid := NULL;
+BEGIN
+  IF v_caller IS NULL THEN
+    RAISE EXCEPTION 'Authentication required.';
+  END IF;
+
+  PERFORM public.expire_stale_listings_and_reservations();
+
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND OR v_order.customer_id <> v_caller THEN
+    RAISE EXCEPTION 'Order not found.';
+  END IF;
+
+  IF v_order.status <> 'pending_payment' THEN
+    RAISE EXCEPTION 'Only pending_payment orders can be switched to Cash on Delivery.';
+  END IF;
+
+  FOR v_res IN
+    SELECT * FROM public.reservations
+    WHERE order_id = p_order_id
+    ORDER BY food_item_id
+    FOR UPDATE
+  LOOP
+    SELECT * INTO v_food FROM public.food_items WHERE id = v_res.food_item_id FOR UPDATE;
+    IF v_res.status = 'active' THEN
+      UPDATE public.reservations SET status = 'confirmed' WHERE id = v_res.id;
+      UPDATE public.food_items
+      SET reserved_quantity = greatest(0, reserved_quantity - v_res.quantity)
+      WHERE id = v_res.food_item_id;
+    ELSIF v_res.status IN ('expired', 'released') THEN
+      IF v_food.available_quantity < v_res.quantity OR NOT v_food.is_available OR v_food.closing_time <= now() THEN
+        RAISE EXCEPTION 'Reservation expired and "%" no longer has enough available quantity.', v_food.name;
+      END IF;
+      UPDATE public.reservations SET status = 'confirmed', released_at = NULL WHERE id = v_res.id;
+      UPDATE public.food_items
+      SET available_quantity = available_quantity - v_res.quantity
+      WHERE id = v_res.food_item_id;
+    END IF;
+  END LOOP;
+
+  INSERT INTO public.payments (
+    order_id, customer_id, provider, amount, currency, status
+  )
+  VALUES (
+    p_order_id, v_order.customer_id, 'cod', v_order.total_amount, 'INR', 'cod_pending'
+  )
+  ON CONFLICT (order_id) DO UPDATE SET
+    provider = 'cod',
+    status = 'cod_pending',
+    amount = EXCLUDED.amount;
+
+  UPDATE public.orders
+  SET
+    payment_method = 'cod',
+    status = 'confirmed',
+    confirmed_at = now(),
+    reserved_until = NULL
+  WHERE id = p_order_id;
+
+  IF v_order.fulfillment_type = 'delivery' THEN
+    v_assigned_partner := public.assign_nearest_delivery_partner(p_order_id);
+  END IF;
+
+  RETURN jsonb_build_object(
+    'confirmed', true,
+    'payment_method', 'cod',
+    'order_id', v_order.id,
+    'order_code', v_order.order_code,
+    'pickup_code', v_order.pickup_code,
+    'assigned_partner_id', v_assigned_partner
   );
 END;
 $$;
@@ -1119,6 +1237,11 @@ BEGIN
     SET active_order_id = NULL, completed_deliveries = completed_deliveries + 1
     WHERE id = v_partner.id;
 
+    -- Mark Cash-on-Delivery payment as collected/verified upon delivery completion
+    UPDATE public.payments
+    SET status = 'verified', verified_at = now()
+    WHERE order_id = v_order.id AND provider = 'cod' AND status = 'cod_pending';
+
   ELSE
     RAISE EXCEPTION 'Unsupported delivery status: %', p_new_status;
   END IF;
@@ -1176,6 +1299,9 @@ BEGIN
       RAISE EXCEPTION 'Pickup code does not match.';
     END IF;
     UPDATE public.orders SET status = 'completed', completed_at = now() WHERE id = p_order_id;
+    UPDATE public.payments
+    SET status = 'verified', verified_at = now()
+    WHERE order_id = p_order_id AND provider = 'cod' AND status = 'cod_pending';
 
   ELSIF p_new_status = 'cancelled' THEN
     IF v_order.status IN ('picked_up', 'out_for_delivery', 'delivered', 'completed', 'cancelled') THEN
@@ -1197,6 +1323,10 @@ BEGIN
     SET active_order_id = NULL
     WHERE active_order_id = p_order_id;
 
+    UPDATE public.payments
+    SET status = 'failed'
+    WHERE order_id = p_order_id AND provider = 'cod' AND status = 'cod_pending';
+
   ELSIF p_new_status = 'no_show' THEN
     IF v_order.status NOT IN ('confirmed', 'preparing', 'ready_for_pickup', 'assigned') THEN
       RAISE EXCEPTION 'Order cannot be marked as no-show in current state.';
@@ -1215,6 +1345,10 @@ BEGIN
     UPDATE public.delivery_partners
     SET active_order_id = NULL
     WHERE active_order_id = p_order_id;
+
+    UPDATE public.payments
+    SET status = 'failed'
+    WHERE order_id = p_order_id AND provider = 'cod' AND status = 'cod_pending';
 
     UPDATE public.profiles
     SET no_show_count = no_show_count + 1
@@ -1282,6 +1416,10 @@ BEGIN
   UPDATE public.delivery_partners
   SET active_order_id = NULL
   WHERE active_order_id = p_order_id;
+
+  UPDATE public.payments
+  SET status = 'failed'
+  WHERE order_id = p_order_id AND provider = 'cod' AND status = 'cod_pending';
 
   UPDATE public.profiles
   SET cancellation_count = cancellation_count + 1
@@ -1534,8 +1672,11 @@ GRANT EXECUTE ON FUNCTION public.check_customer_purchase_eligibility(uuid) TO au
 REVOKE ALL ON FUNCTION public.get_available_food(double precision, double precision, text, text, text, double precision) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_available_food(double precision, double precision, text, text, text, double precision) TO authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.reserve_food_for_order(uuid, jsonb, text, text, double precision, double precision, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.reserve_food_for_order(uuid, jsonb, text, text, double precision, double precision, text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.reserve_food_for_order(uuid, jsonb, text, text, double precision, double precision, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.reserve_food_for_order(uuid, jsonb, text, text, double precision, double precision, text, text) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.confirm_cod_for_pending_order(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.confirm_cod_for_pending_order(uuid) TO authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.cancel_pending_reservation(uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.cancel_pending_reservation(uuid, text) TO authenticated, service_role;

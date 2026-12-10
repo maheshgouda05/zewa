@@ -2,7 +2,7 @@
 // ZEWA Customer Marketplace & Order Tracking
 // ============================================================================
 import { ZEWA_CONFIG, isPaymentConfigured } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
 import {
   escapeHtml,
   formatCurrency,
@@ -13,7 +13,7 @@ import {
   setAlert,
   getBrowserLocation,
   wireTabs
-} from './ui.js';
+} from './ui.js?v=4';
 
 const PLACEHOLDER_IMG = '../assets/images/food-placeholder.svg';
 
@@ -47,19 +47,30 @@ async function checkRestrictions() {
   }
 }
 
+async function saveCustomerCoords(latitude, longitude) {
+  userCoords = { latitude, longitude };
+  document.getElementById('location-status-text').textContent =
+    `Showing nearby kitchens from ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+  const { error } = await sb
+    .from('profiles')
+    .update({ last_latitude: latitude, last_longitude: longitude })
+    .eq('id', currentUser.id);
+  if (error) throw error;
+  await loadListings();
+}
+
 async function requestLocation(saveToProfile = true) {
   const statusEl = document.getElementById('location-status-text');
   try {
     const coords = await getBrowserLocation();
-    userCoords = coords;
-    statusEl.textContent = `Showing nearby kitchens from ${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
     if (saveToProfile) {
-      await sb
-        .from('profiles')
-        .update({ last_latitude: coords.latitude, last_longitude: coords.longitude })
-        .eq('id', currentUser.id);
+      await saveCustomerCoords(coords.latitude, coords.longitude);
+    } else {
+      userCoords = coords;
+      statusEl.textContent = `Showing nearby kitchens from ${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
+      await loadListings();
     }
-    await loadListings();
+    showToast('Location updated.', 'success');
   } catch (err) {
     statusEl.textContent = err.message;
     showToast(err.message, 'warning');
@@ -238,7 +249,12 @@ function renderCart() {
   }
 
   const fulfillment = document.getElementById('fulfillment-type').value;
+  const paymentMethod = document.getElementById('payment-method').value;
   document.getElementById('delivery-address-group').classList.toggle('hidden', fulfillment !== 'delivery');
+
+  reserveBtn.textContent = paymentMethod === 'cod'
+    ? (fulfillment === 'delivery' ? 'Place Order (Cash on Delivery)' : 'Place Order (Pay at Pickup)')
+    : 'Reserve & Proceed to Payment';
 
   const subtotal = cart.reduce((sum, c) => sum + c.dynamic_price * c.quantity, 0);
   const fee = cart.length > 0 && fulfillment === 'delivery' ? 25 : 0;
@@ -304,8 +320,25 @@ function renderPendingBanner() {
   tick();
   countdownTimer = setInterval(tick, 1000);
 
+  document.getElementById('cod-pending-btn').onclick = () => confirmOrderWithCod(pending.id);
   document.getElementById('pay-pending-btn').onclick = () => startServerVerifiedPayment(pending.id);
   document.getElementById('cancel-pending-btn').onclick = () => releaseReservation(pending.id);
+}
+
+async function confirmOrderWithCod(orderId) {
+  try {
+    const { data, error } = await sb.rpc('confirm_cod_for_pending_order', {
+      p_order_id: orderId
+    });
+    if (error) throw error;
+    const partnerMsg = data.assigned_partner_id
+      ? 'A delivery partner has been offered your order.'
+      : 'Waiting for an online delivery partner to accept.';
+    showToast(`Order ${data.order_code} confirmed (COD)! Pickup PIN: ${data.pickup_code}. ${partnerMsg}`, 'success', 6500);
+    await Promise.all([loadListings(), loadOrders()]);
+  } catch (err) {
+    showToast(err.message || 'Could not confirm COD order.', 'error');
+  }
 }
 
 async function releaseReservation(orderId) {
@@ -447,7 +480,10 @@ function renderOrders() {
           </div>
           <div>
             <div class="help-text">Total &amp; Fulfillment</div>
-            <div><strong>${formatCurrency(order.total_amount)}</strong> (${escapeHtml(order.fulfillment_type)})</div>
+            <div>
+              <strong>${formatCurrency(order.total_amount)}</strong>
+              (${escapeHtml(order.fulfillment_type)} • ${order.payment_method === 'cod' ? 'Cash on Delivery' : 'Online'})
+            </div>
             <div class="help-text">${escapeHtml(order.delivery_address || 'Self pickup at counter')}</div>
           </div>
           <div>
@@ -462,7 +498,8 @@ function renderOrders() {
 
         <div class="order-actions">
           ${order.status === 'pending_payment'
-            ? `<button class="btn btn-amber btn-sm js-pay-order" data-id="${escapeHtml(order.id)}" type="button">Complete Payment</button>`
+            ? `<button class="btn btn-primary btn-sm js-cod-order" data-id="${escapeHtml(order.id)}" type="button">Confirm with Cash on Delivery</button>
+               <button class="btn btn-amber btn-sm js-pay-order" data-id="${escapeHtml(order.id)}" type="button">Pay Online</button>`
             : ''}
           ${canCancel
             ? `<button class="btn btn-danger btn-sm js-cancel-order" data-id="${escapeHtml(order.id)}" type="button">Cancel Order</button>`
@@ -472,6 +509,9 @@ function renderOrders() {
     `;
   }).join('');
 
+  container.querySelectorAll('.js-cod-order').forEach((btn) => {
+    btn.addEventListener('click', () => confirmOrderWithCod(btn.dataset.id));
+  });
   container.querySelectorAll('.js-pay-order').forEach((btn) => {
     btn.addEventListener('click', () => startServerVerifiedPayment(btn.dataset.id));
   });
@@ -507,12 +547,14 @@ function setupEventHandlers() {
   });
 
   document.getElementById('fulfillment-type').addEventListener('change', renderCart);
+  document.getElementById('payment-method').addEventListener('change', renderCart);
 
   document.getElementById('checkout-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (cart.length === 0) return;
 
     const fulfillment = document.getElementById('fulfillment-type').value;
+    const paymentMethod = document.getElementById('payment-method').value;
     const address = document.getElementById('delivery-address').value.trim();
     const notes = document.getElementById('order-notes').value.trim();
 
@@ -523,7 +565,7 @@ function setupEventHandlers() {
 
     const btn = document.getElementById('reserve-pay-btn');
     btn.disabled = true;
-    btn.textContent = 'Reserving inventory...';
+    btn.textContent = paymentMethod === 'cod' ? 'Placing COD order...' : 'Reserving inventory...';
 
     try {
       const { data, error } = await sb.rpc('reserve_food_for_order', {
@@ -533,20 +575,34 @@ function setupEventHandlers() {
         p_delivery_address: address || null,
         p_delivery_lat: userCoords.latitude,
         p_delivery_lon: userCoords.longitude,
-        p_customer_notes: notes || null
+        p_customer_notes: notes || null,
+        p_payment_method: paymentMethod
       });
       if (error) throw error;
 
       cart = [];
       renderCart();
-      showToast(`Inventory locked for ${ZEWA_CONFIG.RESERVATION_TIMEOUT_MINUTES} minutes (${data.order_code}). Proceed to payment.`, 'success');
-      await Promise.all([loadListings(), loadOrders()]);
-      await startServerVerifiedPayment(data.order_id);
+
+      if (paymentMethod === 'cod') {
+        const partnerMsg = data.assigned_partner_id
+          ? 'Delivery partner notified!'
+          : (fulfillment === 'delivery' ? 'Waiting for an online delivery partner.' : 'Ready for pickup updates.');
+        showToast(
+          `Order ${data.order_code} confirmed (COD)! Pickup PIN: ${data.pickup_code}. ${partnerMsg}`,
+          'success',
+          6500
+        );
+        await Promise.all([loadListings(), loadOrders()]);
+      } else {
+        showToast(`Inventory locked for ${ZEWA_CONFIG.RESERVATION_TIMEOUT_MINUTES} minutes (${data.order_code}). Proceed to payment.`, 'success');
+        await Promise.all([loadListings(), loadOrders()]);
+        await startServerVerifiedPayment(data.order_id);
+      }
     } catch (err) {
-      showToast(err.message || 'Could not reserve items.', 'error');
+      showToast(err.message || 'Could not place order.', 'error');
     } finally {
       btn.disabled = cart.length === 0;
-      btn.textContent = 'Reserve & Proceed to Payment';
+      renderCart();
     }
   });
 }

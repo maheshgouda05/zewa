@@ -37,7 +37,6 @@
           <input id="toggle-kitchen-open" type="checkbox">
           <span id="kitchen-open-label">Kitchen Open</span>
         </label>
-        <button id="edit-profile-btn" class="btn btn-secondary btn-sm" type="button">Kitchen Profile</button>
       </div>
     </div>
 
@@ -212,56 +211,6 @@
     </div>
   </div>
 
-  <!-- Modal: Kitchen Profile -->
-  <div id="profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-box">
-      <div class="modal-head">
-        <h2>Kitchen Profile &amp; Location</h2>
-        <button id="close-profile-modal" class="btn btn-ghost btn-sm" type="button">&times;</button>
-      </div>
-      <form id="kitchen-profile-form">
-        <div class="form-row">
-          <div class="form-group">
-            <label for="kp-name">Restaurant / Cart Name</label>
-            <input id="kp-name" type="text" required>
-          </div>
-          <div class="form-group">
-            <label for="kp-type">Business Type</label>
-            <select id="kp-type">
-              <option value="restaurant">Restaurant</option>
-              <option value="food_cart">Food Cart</option>
-              <option value="bakery">Bakery</option>
-              <option value="cafe">Cafe</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="kp-address">Address</label>
-          <input id="kp-address" type="text" required>
-        </div>
-        <div class="form-group">
-          <label for="kp-phone">Contact Phone</label>
-          <input id="kp-phone" type="tel">
-        </div>
-        <div class="geo-row">
-          <span class="help-text">Coordinates for nearby customer discovery</span>
-          <button id="kp-geo-btn" class="btn btn-secondary btn-sm" type="button">Use Current Location</button>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="kp-lat">Latitude</label>
-            <input id="kp-lat" type="number" step="any" required>
-          </div>
-          <div class="form-group">
-            <label for="kp-lon">Longitude</label>
-            <input id="kp-lon" type="number" step="any" required>
-          </div>
-        </div>
-        <button class="btn btn-primary" type="submit" style="width: 100%;">Save Kitchen Profile</button>
-      </form>
-    </div>
-  </div>
-
-  <script type="module" src="../js/restaurant.js"></script>
+  <script type="module" src="../js/restaurant.js?v=7"></script>
 </body>
 </html>

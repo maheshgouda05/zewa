@@ -85,8 +85,16 @@ function ensureToastStack() {
 
 export function showToast(message, type = 'info', durationMs = 4200) {
   const stack = ensureToastStack();
+  const key = `${type}:${message}`;
+  stack.querySelectorAll('.toast').forEach((existing) => {
+    if (existing.dataset.toastKey === key) {
+      existing.remove();
+    }
+  });
+
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
+  toast.dataset.toastKey = key;
   toast.innerHTML = `
     <span>${escapeHtml(message)}</span>
     <button type="button" class="toast-close" aria-label="Close">&times;</button>
@@ -109,8 +117,39 @@ export function setAlert(el, message, type = 'info') {
   el.classList.remove('hidden');
 }
 
+export function getLocalhostUrlIfBlockedOrigin() {
+  if (typeof window === 'undefined' || window.isSecureContext !== false) {
+    return null;
+  }
+  const host = (window.location.hostname || '').toLowerCase();
+  if (!['::', '[::]', '0.0.0.0'].includes(host)) {
+    return null;
+  }
+  const portPart = window.location.port ? `:${window.location.port}` : '';
+  return `${window.location.protocol}//localhost${portPart}${window.location.pathname}${window.location.search}`;
+}
+
 export function getBrowserLocation() {
   return new Promise((resolve, reject) => {
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      const localhostUrl = getLocalhostUrlIfBlockedOrigin();
+      if (localhostUrl) {
+        const shouldSwitch = window.confirm(
+          `Chrome blocks browser GPS on ${window.location.origin}.\n\n` +
+          `Click OK to open ${localhostUrl} so browser GPS works (you will sign in once on localhost).`
+        );
+        if (shouldSwitch) {
+          window.location.href = localhostUrl;
+          return;
+        }
+        reject(new Error(`Open ${localhostUrl} or HTTPS to enable browser GPS.`));
+        return;
+      }
+      reject(new Error(
+        `Browser GPS requires HTTPS or http://localhost (blocked on ${window.location.origin}).`
+      ));
+      return;
+    }
     if (!navigator.geolocation) {
       reject(new Error('Geolocation is not supported by your browser.'));
       return;
@@ -122,7 +161,7 @@ export function getBrowserLocation() {
       }),
       (err) => {
         const msg = err.code === 1
-          ? 'Location permission was denied. Please enable location access or enter coordinates manually.'
+          ? 'Location permission was denied. Please enable location access in your browser.'
           : 'Unable to determine current location.';
         reject(new Error(msg));
       },

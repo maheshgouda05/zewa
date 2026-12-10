@@ -2,7 +2,7 @@
 // ZEWA Restaurant / Food Cart Dashboard
 // ============================================================================
 import { ZEWA_CONFIG } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=4';
 import {
   escapeHtml,
   formatCurrency,
@@ -10,9 +10,8 @@ import {
   statusBadge,
   showToast,
   setAlert,
-  getBrowserLocation,
   wireTabs
-} from './ui.js';
+} from './ui.js?v=4';
 
 const PLACEHOLDER_IMG = '../assets/images/food-placeholder.svg';
 
@@ -29,10 +28,25 @@ function toLocalInputValue(isoStr) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function generateUniqueId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function uploadFoodPhoto(file) {
   if (!file || !restaurant) return { image_path: null, image_url: null };
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const safeName = `${crypto.randomUUID()}.${ext}`;
+  const safeName = `${generateUniqueId()}.${ext}`;
   const path = `${restaurant.id}/${safeName}`;
 
   const { error: uploadErr } = await sb.storage
@@ -62,25 +76,61 @@ async function removeStoragePhoto(path) {
 }
 
 async function loadRestaurant() {
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from('restaurants')
     .select('*')
     .eq('owner_id', currentUser.id)
     .maybeSingle();
 
   if (error) throw error;
+  if (!data) {
+    const meta = currentUser.user_metadata || {};
+    const fallbackName = String(meta.restaurant_name || currentProfile?.full_name || 'Partner Kitchen').trim();
+    const fallbackAddr = String(meta.restaurant_address || currentProfile?.address_text || 'Address pending').trim();
+    const created = await sb
+      .from('restaurants')
+      .insert({
+        owner_id: currentUser.id,
+        name: fallbackName.length >= 2 ? fallbackName : 'Partner Kitchen',
+        business_type: ['restaurant', 'food_cart', 'bakery', 'cafe'].includes(meta.business_type)
+          ? meta.business_type
+          : 'restaurant',
+        address: fallbackAddr || 'Address pending',
+        latitude: Number.isFinite(Number(meta.latitude)) ? Number(meta.latitude) : 0,
+        longitude: Number.isFinite(Number(meta.longitude)) ? Number(meta.longitude) : 0,
+        phone: currentProfile?.phone || null
+      })
+      .select('*')
+      .single();
+
+    if (created.error) {
+      if (created.error.code === '23505') {
+        const retry = await sb
+          .from('restaurants')
+          .select('*')
+          .eq('owner_id', currentUser.id)
+          .maybeSingle();
+        if (retry.error) throw retry.error;
+        data = retry.data;
+      } else {
+        throw created.error;
+      }
+    } else {
+      data = created.data;
+    }
+  }
+
   restaurant = data;
 
   const setupAlert = document.getElementById('setup-alert');
   if (!restaurant) {
     setAlert(
       setupAlert,
-      'Complete your Kitchen Profile (name, address, and location) before adding surplus food.',
+      'Unable to load restaurant record for this account. Try refreshing the page.',
       'warning'
     );
-    document.getElementById('restaurant-title').textContent = 'Set Up Your Kitchen';
-    document.getElementById('restaurant-subtitle').textContent = 'Click "Kitchen Profile" to publish your location.';
-    document.getElementById('profile-modal').classList.remove('hidden');
+    document.getElementById('restaurant-title').textContent = 'Kitchen Not Found';
+    document.getElementById('restaurant-subtitle').textContent = 'Unable to load restaurant record.';
     return;
   }
 
@@ -160,7 +210,7 @@ function renderFoodListings() {
   const container = document.getElementById('food-listings-container');
   if (!restaurant) {
     container.className = 'empty-box';
-    container.textContent = 'Save your Kitchen Profile first to manage food listings.';
+    container.textContent = 'Restaurant record not loaded yet. Please refresh the page.';
     return;
   }
 
@@ -272,8 +322,11 @@ function renderOrderCard(order, isIncoming) {
           <div class="help-text">${escapeHtml(order.customer?.phone || '')}</div>
         </div>
         <div>
-          <div class="help-text">Fulfillment</div>
-          <div><strong>${escapeHtml(order.fulfillment_type.toUpperCase())}</strong> • ${formatCurrency(order.total_amount)}</div>
+          <div class="help-text">Fulfillment &amp; Payment</div>
+          <div>
+            <strong>${escapeHtml(order.fulfillment_type.toUpperCase())}</strong> • ${formatCurrency(order.total_amount)}
+            (${order.payment_method === 'cod' ? 'COD' : 'Online'})
+          </div>
           <div class="help-text">${escapeHtml(order.delivery_address || 'Customer pickup at counter')}</div>
         </div>
         <div>
@@ -420,16 +473,6 @@ async function deleteFoodListing(foodId) {
   }
 }
 
-function openKitchenProfileModal() {
-  document.getElementById('kp-name').value = restaurant?.name || '';
-  document.getElementById('kp-type').value = restaurant?.business_type || 'restaurant';
-  document.getElementById('kp-address').value = restaurant?.address || '';
-  document.getElementById('kp-phone').value = restaurant?.phone || currentProfile?.phone || '';
-  document.getElementById('kp-lat').value = restaurant?.latitude ?? '';
-  document.getElementById('kp-lon').value = restaurant?.longitude ?? '';
-  document.getElementById('profile-modal').classList.remove('hidden');
-}
-
 function setupEventHandlers() {
   wireTabs(document);
   bindSignOutButton(document.getElementById('signout-btn'));
@@ -438,8 +481,11 @@ function setupEventHandlers() {
 
   document.getElementById('toggle-kitchen-open').addEventListener('change', async (e) => {
     if (!restaurant) {
+      await loadRestaurant();
+    }
+    if (!restaurant) {
       e.target.checked = false;
-      showToast('Set up your Kitchen Profile first.', 'warning');
+      showToast('Kitchen record could not be loaded. Refresh and try again.', 'warning');
       return;
     }
     try {
@@ -460,7 +506,15 @@ function setupEventHandlers() {
   document.getElementById('add-food-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!restaurant) {
-      showToast('Please save your Kitchen Profile first.', 'warning');
+      try {
+        await loadRestaurant();
+      } catch (err) {
+        showToast(err.message || 'Unable to load kitchen details.', 'error');
+        return;
+      }
+    }
+    if (!restaurant) {
+      showToast('Kitchen record not found. Please refresh or re-login.', 'warning');
       return;
     }
 
@@ -485,7 +539,14 @@ function setupEventHandlers() {
 
     try {
       const file = document.getElementById('food-photo').files[0];
-      const photo = await uploadFoodPhoto(file);
+      let photo = { image_path: null, image_url: null };
+      if (file) {
+        try {
+          photo = await uploadFoodPhoto(file);
+        } catch (upErr) {
+          throw new Error(`Photo upload error: ${upErr.message}`);
+        }
+      }
 
       const { error } = await sb.from('food_items').insert({
         restaurant_id: restaurant.id,
@@ -504,7 +565,7 @@ function setupEventHandlers() {
       });
       if (error) {
         if (photo.image_path) await removeStoragePhoto(photo.image_path);
-        throw error;
+        throw new Error(`Food listing error: ${error.message}`);
       }
 
       e.target.reset();
@@ -580,51 +641,6 @@ function setupEventHandlers() {
       btn.textContent = 'Save Changes';
     }
   });
-
-  // Kitchen profile modal
-  document.getElementById('edit-profile-btn').addEventListener('click', openKitchenProfileModal);
-  document.getElementById('close-profile-modal').addEventListener('click', () => {
-    document.getElementById('profile-modal').classList.add('hidden');
-  });
-
-  document.getElementById('kp-geo-btn').addEventListener('click', async () => {
-    try {
-      const coords = await getBrowserLocation();
-      document.getElementById('kp-lat').value = coords.latitude;
-      document.getElementById('kp-lon').value = coords.longitude;
-      showToast('Location updated.', 'success');
-    } catch (err) {
-      showToast(err.message, 'warning');
-    }
-  });
-
-  document.getElementById('kitchen-profile-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const payload = {
-      owner_id: currentUser.id,
-      name: document.getElementById('kp-name').value.trim(),
-      business_type: document.getElementById('kp-type').value,
-      address: document.getElementById('kp-address').value.trim(),
-      phone: document.getElementById('kp-phone').value.trim() || null,
-      latitude: Number(document.getElementById('kp-lat').value),
-      longitude: Number(document.getElementById('kp-lon').value)
-    };
-
-    try {
-      const { error } = restaurant
-        ? await sb.from('restaurants').update(payload).eq('id', restaurant.id)
-        : await sb.from('restaurants').insert(payload);
-
-      if (error) throw error;
-      document.getElementById('profile-modal').classList.add('hidden');
-      showToast('Kitchen profile saved.', 'success');
-      await loadRestaurant();
-      await loadFoodItems();
-      await loadOrders();
-    } catch (err) {
-      showToast(err.message || 'Unable to save profile.', 'error');
-    }
-  });
 }
 
 function subscribeRealtime() {
@@ -659,7 +675,15 @@ async function init() {
     await Promise.all([loadFoodItems(), loadOrders()]);
     subscribeRealtime();
   } catch (err) {
-    showToast(err.message || 'Failed to load dashboard data.', 'error');
+    const msg = err.message || 'Failed to load dashboard data.';
+    setAlert(document.getElementById('setup-alert'), msg, 'danger');
+    document.getElementById('food-listings-container').className = 'empty-box';
+    document.getElementById('food-listings-container').textContent = msg;
+    document.getElementById('incoming-orders-container').className = 'empty-box';
+    document.getElementById('incoming-orders-container').textContent = msg;
+    document.getElementById('history-orders-container').className = 'empty-box';
+    document.getElementById('history-orders-container').textContent = msg;
+    showToast(msg, 'error');
   }
 }
 

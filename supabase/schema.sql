@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS public.orders (
   delivery_partner_id uuid REFERENCES public.delivery_partners(id) ON DELETE SET NULL,
   fulfillment_type text NOT NULL DEFAULT 'delivery'
     CHECK (fulfillment_type IN ('delivery', 'pickup')),
+  payment_method text NOT NULL DEFAULT 'online'
+    CHECK (payment_method IN ('online', 'cod')),
   status text NOT NULL DEFAULT 'pending_payment'
     CHECK (status IN (
       'pending_payment',
@@ -221,14 +223,14 @@ CREATE TABLE IF NOT EXISTS public.payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL UNIQUE REFERENCES public.orders(id) ON DELETE CASCADE,
   customer_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
-  provider text NOT NULL CHECK (provider IN ('razorpay', 'stripe')),
+  provider text NOT NULL CHECK (provider IN ('razorpay', 'stripe', 'cod')),
   provider_order_id text,
   provider_payment_id text UNIQUE,
   provider_signature text,
   amount numeric(10,2) NOT NULL CHECK (amount > 0),
   currency text NOT NULL DEFAULT 'INR',
   status text NOT NULL DEFAULT 'created'
-    CHECK (status IN ('created', 'verified', 'failed', 'refunded')),
+    CHECK (status IN ('created', 'cod_pending', 'verified', 'failed', 'refunded')),
   verified_at timestamptz,
   raw_metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),

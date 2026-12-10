@@ -48,7 +48,8 @@
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <span id="pending-countdown" class="badge badge-warning num">10:00</span>
-          <button id="pay-pending-btn" class="btn btn-amber btn-sm" type="button">Pay Now</button>
+          <button id="cod-pending-btn" class="btn btn-primary btn-sm" type="button">Confirm with Cash on Delivery</button>
+          <button id="pay-pending-btn" class="btn btn-amber btn-sm" type="button">Pay Online</button>
           <button id="cancel-pending-btn" class="btn btn-secondary btn-sm" type="button">Release Hold</button>
         </div>
       </div>
@@ -116,6 +117,14 @@
               </select>
             </div>
 
+            <div class="form-group">
+              <label for="payment-method">Payment Method</label>
+              <select id="payment-method">
+                <option value="cod">Cash on Delivery / Pay at Pickup</option>
+                <option value="online">Pay Online (Razorpay / Stripe)</option>
+              </select>
+            </div>
+
             <div id="delivery-address-group" class="form-group">
               <label for="delivery-address">Delivery Address</label>
               <input id="delivery-address" type="text" placeholder="Flat / Street / Landmark">
@@ -158,6 +167,6 @@
     </section>
   </main>
 
-  <script type="module" src="../js/customer.js"></script>
+  <script type="module" src="../js/customer.js?v=6"></script>
 </body>
 </html>

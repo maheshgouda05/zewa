@@ -1,8 +1,14 @@
 // ============================================================================
 // ZEWA Role-Based Authentication & Session Helpers
 // ============================================================================
-import { requireSupabase, getSupabaseClient, renderSupabaseConfigBanner } from './supabase.js';
-import { showToast, setAlert, getBrowserLocation } from './ui.js';
+import {
+  requireSupabase,
+  getSupabaseClient,
+  renderSupabaseConfigBanner,
+  syncRoleSessionFromShared,
+  clearMatchingSharedSession
+} from './supabase.js?v=2';
+import { showToast, setAlert, getBrowserLocation } from './ui.js?v=4';
 
 export const ROLE_DASHBOARDS = {
   restaurant: 'restaurant.html',
@@ -60,16 +66,21 @@ export async function signInUser(email, password) {
     throw new Error('User profile not found. Ensure supabase/functions.sql triggers are installed.');
   }
   if (!profile.is_active) {
-    await sb.auth.signOut();
+    await sb.auth.signOut({ scope: 'local' });
+    clearMatchingSharedSession(data.user.id);
     throw new Error('This account is suspended. Contact an administrator.');
   }
+  syncRoleSessionFromShared(profile.role);
   return { user: data.user, profile };
 }
 
 export async function signOutUser() {
   const sb = getSupabaseClient();
   if (sb) {
-    await sb.auth.signOut();
+    const { data } = await sb.auth.getSession().catch(() => ({ data: null }));
+    const signedOutUserId = data?.session?.user?.id || null;
+    await sb.auth.signOut({ scope: 'local' });
+    clearMatchingSharedSession(signedOutUserId);
   }
   window.location.href = resolvePageUrl('login.html');
 }
@@ -118,7 +129,8 @@ export async function requireRoleSession(allowedRoles, bannerEl = null) {
   }
 
   if (!profile.is_active) {
-    await sb.auth.signOut();
+    await sb.auth.signOut({ scope: 'local' });
+    clearMatchingSharedSession(user.id);
     window.location.href = resolvePageUrl('login.html');
     return null;
   }
@@ -177,8 +189,17 @@ export async function initLoginPage() {
       try {
         const profile = await fetchCurrentProfile(data.session.user.id);
         if (profile && profile.is_active) {
-          window.location.href = getDashboardUrl(profile.role);
-          return;
+          syncRoleSessionFromShared(profile.role);
+          alertBox.className = 'alert alert-info';
+          alertBox.textContent = `Recent session: ${profile.full_name} (${profile.role}). `;
+          const dashLink = document.createElement('a');
+          dashLink.href = getDashboardUrl(profile.role);
+          dashLink.textContent = `Open ${profile.role} dashboard`;
+          dashLink.style.fontWeight = '600';
+          dashLink.style.textDecoration = 'underline';
+          alertBox.appendChild(dashLink);
+          alertBox.appendChild(document.createTextNode(' or sign in below for another role.'));
+          alertBox.classList.remove('hidden');
         }
       } catch {
         // Stay on login page
@@ -293,6 +314,7 @@ export async function initRegisterPage() {
     try {
       const result = await signUpUser({ email, password, fullName, phone, role, extraMeta });
       if (result.session) {
+        syncRoleSessionFromShared(role);
         window.location.href = getDashboardUrl(role);
       } else {
         setAlert(

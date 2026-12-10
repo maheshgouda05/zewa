@@ -5,6 +5,30 @@
 -- Safe to re-run: does not drop existing tables or delete user data.
 -- ============================================================================
 
+-- Schema & least-privilege table grants (RLS policies still enforce row access)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+
+GRANT ALL ON public.profiles, public.restaurants, public.delivery_partners,
+  public.food_items, public.orders, public.order_items,
+  public.reservations, public.payments, public.delivery_assignments,
+  public.user_restrictions TO service_role;
+
+REVOKE ALL ON public.profiles, public.restaurants, public.delivery_partners,
+  public.food_items, public.orders, public.order_items,
+  public.reservations, public.payments, public.delivery_assignments,
+  public.user_restrictions FROM PUBLIC, anon;
+
+GRANT SELECT, UPDATE ON public.profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.restaurants TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.delivery_partners TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.food_items TO authenticated;
+GRANT SELECT ON public.orders TO authenticated;
+GRANT SELECT ON public.order_items TO authenticated;
+GRANT SELECT ON public.reservations TO authenticated;
+GRANT SELECT ON public.payments TO authenticated;
+GRANT SELECT ON public.delivery_assignments TO authenticated;
+GRANT SELECT ON public.user_restrictions TO authenticated;
+
 -- Enable RLS on all application tables
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
@@ -211,9 +235,28 @@ AS $$
   );
 $$;
 
+-- Checks whether the authenticated user owns the restaurant folder for a food image
+CREATE OR REPLACE FUNCTION public.is_restaurant_owner_folder(p_object_name text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT auth.uid() IS NOT NULL AND EXISTS (
+    SELECT 1
+    FROM public.restaurants r
+    WHERE r.id::text = split_part(ltrim(p_object_name, '/'), '/', 1)
+      AND r.owner_id = auth.uid()
+  );
+$$;
+
 -- Restrict helper execution to authenticated users and service_role only (not PUBLIC/anon)
 REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.is_restaurant_owner_folder(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_restaurant_owner_folder(text) TO authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.can_access_profile(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.can_access_profile(uuid) TO authenticated, service_role;
@@ -416,11 +459,7 @@ CREATE POLICY "food_images_owner_insert" ON storage.objects
 FOR INSERT TO authenticated
 WITH CHECK (
   bucket_id = 'food-images'
-  AND EXISTS (
-    SELECT 1 FROM public.restaurants r
-    WHERE r.id::text = (storage.foldername(name))[1]
-      AND r.owner_id = auth.uid()
-  )
+  AND public.is_restaurant_owner_folder(name)
 );
 
 DROP POLICY IF EXISTS "food_images_owner_update" ON storage.objects;
@@ -428,19 +467,11 @@ CREATE POLICY "food_images_owner_update" ON storage.objects
 FOR UPDATE TO authenticated
 USING (
   bucket_id = 'food-images'
-  AND EXISTS (
-    SELECT 1 FROM public.restaurants r
-    WHERE r.id::text = (storage.foldername(name))[1]
-      AND r.owner_id = auth.uid()
-  )
+  AND public.is_restaurant_owner_folder(name)
 )
 WITH CHECK (
   bucket_id = 'food-images'
-  AND EXISTS (
-    SELECT 1 FROM public.restaurants r
-    WHERE r.id::text = (storage.foldername(name))[1]
-      AND r.owner_id = auth.uid()
-  )
+  AND public.is_restaurant_owner_folder(name)
 );
 
 DROP POLICY IF EXISTS "food_images_owner_delete" ON storage.objects;
@@ -448,9 +479,5 @@ CREATE POLICY "food_images_owner_delete" ON storage.objects
 FOR DELETE TO authenticated
 USING (
   bucket_id = 'food-images'
-  AND EXISTS (
-    SELECT 1 FROM public.restaurants r
-    WHERE r.id::text = (storage.foldername(name))[1]
-      AND r.owner_id = auth.uid()
-  )
+  AND public.is_restaurant_owner_folder(name)
 );
