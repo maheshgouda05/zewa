@@ -3,7 +3,11 @@
 // Automatically reduces selling price every N minutes by X% of original price.
 // ============================================================================
 import { initAdminShell, handleAdminError } from '../admin-shell.js?v=2';
-import { escapeHtml, formatCurrency, formatDateTime, showToast } from '../ui.js?v=6';
+import { escapeHtml, formatCurrency, formatDateTime, showToast, setAlert } from '../ui.js?v=6';
+
+const AUTO_DISCOUNT_MIGRATION_MSG =
+  'Database migration required: Open Supabase Dashboard -> SQL Editor and run ' +
+  'supabase/migrations/20261216_auto_discount_interval.sql, then refresh this page.';
 
 let sb = null;
 let rulesHistory = [];
@@ -86,6 +90,13 @@ async function loadDiscountRules() {
   if (error) throw error;
   rulesHistory = data || [];
   const active = rulesHistory.find((r) => r.is_active) || rulesHistory[0];
+  const banner = document.getElementById('config-banner');
+
+  if (active && !('interval_minutes' in active)) {
+    setAlert(banner, AUTO_DISCOUNT_MIGRATION_MSG, 'warning');
+  } else {
+    setAlert(banner, '');
+  }
 
   if (active) {
     document.getElementById('auto-disc-enabled').checked = active.auto_discount_enabled !== false;
@@ -149,10 +160,17 @@ async function init() {
         p_min_price: minPrice
       });
       if (error) throw error;
+      setAlert(document.getElementById('config-banner'), '');
       showToast('Auto-discount schedule saved.', 'success');
       await loadDiscountRules();
     } catch (err) {
-      handleAdminError(err, 'Failed to save auto-discount schedule.');
+      const msg = String(err?.message || '');
+      if (err?.code === 'PGRST202' || msg.includes('admin_save_auto_discount')) {
+        setAlert(document.getElementById('config-banner'), AUTO_DISCOUNT_MIGRATION_MSG, 'warning');
+        showToast(AUTO_DISCOUNT_MIGRATION_MSG, 'warning', 7000);
+      } else {
+        handleAdminError(err, 'Failed to save auto-discount schedule.');
+      }
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Save Auto-Discount Rule';

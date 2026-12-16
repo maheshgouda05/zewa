@@ -540,3 +540,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.admin_save_auto_discount(boolean, integer, numeric, numeric, numeric) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_save_auto_discount(boolean, integer, numeric, numeric, numeric) TO authenticated, service_role;
+
+-- Refresh PostgREST schema cache so the RPC is immediately callable from the browser
+NOTIFY pgrst, 'reload schema';
