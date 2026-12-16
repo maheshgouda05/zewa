@@ -445,7 +445,7 @@ CREATE OR REPLACE FUNCTION public.admin_save_auto_discount(
   p_interval_minutes integer,
   p_step_pct numeric,
   p_max_discount_pct numeric,
-  p_min_price numeric
+  p_min_price numeric DEFAULT 1.00
 )
 RETURNS jsonb
 LANGUAGE plpgsql

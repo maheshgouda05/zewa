@@ -18,7 +18,6 @@ function updatePreview() {
   const interval = Math.max(1, Number(document.getElementById('auto-disc-interval').value || 30));
   const stepPct = Math.max(0, Number(document.getElementById('auto-disc-step').value || 10));
   const maxPct = Math.max(stepPct, Number(document.getElementById('auto-disc-max').value || 80));
-  const minFloor = Math.max(1, Number(document.getElementById('auto-disc-min-price').value || 1));
 
   if (!enabled || stepPct <= 0) {
     previewEl.textContent = 'Automatic price drops are paused. Items stay at the kitchen\'s listed discounted price.';
@@ -27,7 +26,7 @@ function updatePreview() {
 
   const orig = 200;
   const start = 160;
-  const floor = Math.max(minFloor, Math.round(orig * (1 - maxPct / 100) * 100) / 100);
+  const floor = Math.max(1, Math.round(orig * (1 - maxPct / 100) * 100) / 100);
   const stepAmt = Math.round(orig * (stepPct / 100) * 100) / 100;
   const p1 = Math.max(floor, start - stepAmt);
   const p2 = Math.max(floor, start - stepAmt * 2);
@@ -56,7 +55,7 @@ function renderDiscountHistory() {
         <tr>
           <th>Updated At</th>
           <th>Interval &amp; Reduction</th>
-          <th>Max Discount &amp; Floor</th>
+          <th>Maximum Discount</th>
           <th>Status</th>
           <th>Updated By</th>
         </tr>
@@ -70,7 +69,7 @@ function renderDiscountHistory() {
                 ? 'Paused'
                 : `-${r.step_reduction_pct ?? 10}% of original every ${r.interval_minutes ?? 30} min`}
             </td>
-            <td class="num">Max ${r.max_discount_pct}% off &bull; Floor ${formatCurrency(r.min_selling_price)}</td>
+            <td class="num">Max ${r.max_discount_pct}% off</td>
             <td class="admin-nowrap">${r.is_active ? '<span class="badge badge-success">Active</span>' : '<span class="badge badge-neutral">Archived</span>'}</td>
             <td>${escapeHtml(r.admin?.full_name || 'System Default')}</td>
           </tr>
@@ -103,7 +102,6 @@ async function loadDiscountRules() {
     document.getElementById('auto-disc-interval').value = active.interval_minutes ?? 30;
     document.getElementById('auto-disc-step').value = active.step_reduction_pct ?? 10;
     document.getElementById('auto-disc-max').value = active.max_discount_pct ?? 80;
-    document.getElementById('auto-disc-min-price').value = active.min_selling_price ?? 1;
   }
 
   updatePreview();
@@ -115,7 +113,7 @@ async function init() {
   if (!session) return;
   sb = session.sb;
 
-  ['auto-disc-enabled', 'auto-disc-interval', 'auto-disc-step', 'auto-disc-max', 'auto-disc-min-price'].forEach((id) => {
+  ['auto-disc-enabled', 'auto-disc-interval', 'auto-disc-step', 'auto-disc-max'].forEach((id) => {
     document.getElementById(id).addEventListener('input', updatePreview);
     document.getElementById(id).addEventListener('change', updatePreview);
   });
@@ -129,7 +127,6 @@ async function init() {
     const intervalMin = Number(document.getElementById('auto-disc-interval').value);
     const stepPct = Number(document.getElementById('auto-disc-step').value);
     const maxPct = Number(document.getElementById('auto-disc-max').value);
-    const minPrice = Number(document.getElementById('auto-disc-min-price').value);
 
     if (!Number.isInteger(intervalMin) || intervalMin < 1 || intervalMin > 1440) {
       showToast('Interval must be a whole number between 1 and 1440 minutes.', 'warning');
@@ -143,10 +140,6 @@ async function init() {
       showToast('Maximum total discount must be between the step % and 90%.', 'warning');
       return;
     }
-    if (minPrice < 1) {
-      showToast('Minimum floor price must be at least ₹1.00.', 'warning');
-      return;
-    }
 
     submitBtn.disabled = true;
     submitBtn.textContent = 'Saving...';
@@ -157,7 +150,7 @@ async function init() {
         p_interval_minutes: intervalMin,
         p_step_pct: stepPct,
         p_max_discount_pct: maxPct,
-        p_min_price: minPrice
+        p_min_price: 1
       });
       if (error) throw error;
       setAlert(document.getElementById('config-banner'), '');
