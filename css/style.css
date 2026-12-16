@@ -2,6 +2,7 @@
    ZEWA – Shared Design System & Base Styles
    ============================================================================ */
 :root {
+  color-scheme: light;
   --bg: #f6f4ef;
   --surface: #ffffff;
   --surface-alt: #f0ede5;
@@ -15,6 +16,7 @@
   --brand: #1f4d3a;
   --brand-hover: #173a2b;
   --brand-soft: #e7f0eb;
+  --brand-text: #1f4d3a;
   --leaf: #3b8259;
 
   --amber: #c87d1e;
@@ -22,12 +24,22 @@
 
   --success: #236b48;
   --success-bg: #e8f4ed;
+  --success-border: #badbc8;
   --warning: #a45f12;
   --warning-bg: #fcf2e2;
+  --warning-border: #ecd0a4;
   --danger: #b8322e;
   --danger-bg: #fbeaea;
+  --danger-border: #ecc0be;
   --info: #225a7a;
   --info-bg: #e9f3f8;
+  --info-border: #c2dce9;
+
+  --table-head-bg: #ece8de;
+  --table-stripe-bg: #faf9f5;
+  --table-hover-bg: #eff6f1;
+  --food-footer-bg: #fcfbf9;
+  --diet-pill-bg: rgba(255, 255, 255, 0.92);
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -35,6 +47,50 @@
   --shadow-sm: 0 1px 2px rgba(20, 30, 24, 0.05);
   --shadow-md: 0 6px 18px rgba(20, 30, 24, 0.08);
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1512;
+  --surface: #17201b;
+  --surface-alt: #1f2b24;
+  --border: #2c3a32;
+  --border-strong: #3b4d43;
+
+  --text: #edf2ee;
+  --text-muted: #a8b6ad;
+  --text-soft: #83948a;
+
+  --brand: #2d7a59;
+  --brand-hover: #25664a;
+  --brand-soft: #1b382a;
+  --brand-text: #7be0ab;
+  --leaf: #52b37c;
+
+  --amber: #d88c27;
+  --amber-soft: #352815;
+
+  --success: #6fd19f;
+  --success-bg: #173426;
+  --success-border: #28543d;
+  --warning: #f0b365;
+  --warning-bg: #362614;
+  --warning-border: #5b3f1d;
+  --danger: #f07c78;
+  --danger-bg: #3a1d1c;
+  --danger-border: #612c2a;
+  --info: #7dc0e3;
+  --info-bg: #182e3b;
+  --info-border: #26495e;
+
+  --table-head-bg: #1f2b24;
+  --table-stripe-bg: #141c17;
+  --table-hover-bg: #1e3127;
+  --food-footer-bg: #141c17;
+  --diet-pill-bg: rgba(23, 32, 27, 0.92);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 *, *::before, *::after {
@@ -58,7 +114,7 @@ img {
 }
 
 a {
-  color: var(--brand);
+  color: var(--brand-text);
   text-decoration: none;
 }
 
@@ -133,10 +189,22 @@ button, input, select, textarea {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--brand);
+  color: var(--brand-text);
   background: var(--brand-soft);
   padding: 3px 8px;
   border-radius: 999px;
+}
+
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.theme-toggle-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .nav-actions {
@@ -302,25 +370,25 @@ textarea {
 
 .alert-info {
   background: var(--info-bg);
-  border-color: #c2dce9;
+  border-color: var(--info-border);
   color: var(--info);
 }
 
 .alert-warning {
   background: var(--warning-bg);
-  border-color: #ecd0a4;
+  border-color: var(--warning-border);
   color: var(--warning);
 }
 
 .alert-danger {
   background: var(--danger-bg);
-  border-color: #ecc0be;
+  border-color: var(--danger-border);
   color: var(--danger);
 }
 
 .alert-success {
   background: var(--success-bg);
-  border-color: #badbc8;
+  border-color: var(--success-border);
   color: var(--success);
 }
 
@@ -424,7 +492,7 @@ textarea {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--brand);
+  color: var(--brand-text);
   background: var(--brand-soft);
   padding: 4px 10px;
   border-radius: 999px;
@@ -485,7 +553,7 @@ textarea {
   height: 26px;
   border-radius: 50%;
   background: var(--brand-soft);
-  color: var(--brand);
+  color: var(--brand-text);
   font-weight: 700;
   font-size: 0.82rem;
   display: grid;

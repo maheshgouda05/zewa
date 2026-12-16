@@ -2,8 +2,8 @@
 // ZEWA Admin – Auto Discount Automation (/admin/discounts)
 // Automatically reduces selling price every N minutes by X% of original price.
 // ============================================================================
-import { initAdminShell, handleAdminError } from '../admin-shell.js?v=1';
-import { escapeHtml, formatCurrency, formatDateTime, showToast } from '../ui.js?v=5';
+import { initAdminShell, handleAdminError } from '../admin-shell.js?v=2';
+import { escapeHtml, formatCurrency, formatDateTime, showToast } from '../ui.js?v=6';
 
 let sb = null;
 let rulesHistory = [];

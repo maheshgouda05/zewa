@@ -3,10 +3,11 @@
 // No public registration; strictly verifies admin role in database.
 // ============================================================================
 import { getSupabaseClient, renderSupabaseConfigBanner } from './supabase.js?v=3';
-import { fetchCurrentProfile, signInUser } from './auth.js?v=6';
-import { setAlert, initNetworkStatusWatcher, formatFriendlyError } from './ui.js?v=5';
+import { fetchCurrentProfile, signInUser } from './auth.js?v=7';
+import { setAlert, initNetworkStatusWatcher, formatFriendlyError, initThemeToggle } from './ui.js?v=6';
 
 async function initAdminLogin() {
+  initThemeToggle();
   initNetworkStatusWatcher();
   const banner = document.getElementById('config-banner');
   const alertBox = document.getElementById('admin-login-alert');

@@ -92,8 +92,8 @@
 }
 
 .tab-btn.active {
-  color: var(--brand);
-  border-bottom-color: var(--brand);
+  color: var(--brand-text);
+  border-bottom-color: var(--brand-text);
 }
 
 .tab-panel {
@@ -168,7 +168,7 @@
   position: absolute;
   top: 10px;
   right: 10px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--diet-pill-bg);
   color: var(--text);
   font-weight: 600;
   font-size: 0.74rem;
@@ -220,7 +220,7 @@
 .price-current {
   font-size: 1.18rem;
   font-weight: 700;
-  color: var(--brand);
+  color: var(--brand-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -238,7 +238,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  background: #fcfbf9;
+  background: var(--food-footer-bg);
 }
 
 /* Cart Sidebar */
@@ -388,7 +388,7 @@ tr:last-child td {
   align-items: center;
   gap: 6px;
   background: var(--brand-soft);
-  color: var(--brand);
+  color: var(--brand-text);
   font-weight: 700;
   padding: 4px 10px;
   border-radius: 6px;

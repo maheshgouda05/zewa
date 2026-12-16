@@ -1,7 +1,7 @@
 // ============================================================================
 // ZEWA Admin – Settings (/admin/settings)
 // ============================================================================
-import { initAdminShell } from '../admin-shell.js?v=1';
+import { initAdminShell } from '../admin-shell.js?v=2';
 
 async function init() {
   const session = await initAdminShell('settings');

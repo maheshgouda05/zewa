@@ -1,14 +1,14 @@
 // ============================================================================
 // ZEWA Admin – Food Listing Management (/admin/food)
 // ============================================================================
-import { initAdminShell, openAdminModal, handleAdminError } from '../admin-shell.js?v=1';
+import { initAdminShell, openAdminModal, handleAdminError } from '../admin-shell.js?v=2';
 import {
   escapeHtml,
   formatCurrency,
   formatDateTime,
   showToast,
   withButtonLock
-} from '../ui.js?v=5';
+} from '../ui.js?v=6';
 
 let sb = null;
 let items = [];

@@ -1,8 +1,8 @@
 // ============================================================================
 // ZEWA Admin Portal Shell, Navigation & Authorization Guard
 // ============================================================================
-import { requireRoleSession, signOutUser } from './auth.js?v=6';
-import { showToast, escapeHtml, formatFriendlyError } from './ui.js?v=5';
+import { requireRoleSession, signOutUser } from './auth.js?v=7';
+import { showToast, escapeHtml, formatFriendlyError, initThemeToggle } from './ui.js?v=6';
 
 const NAV_ITEMS = [
   { key: 'overview', label: 'Overview', href: '/admin/', icon: 'grid' },
@@ -82,6 +82,7 @@ export function renderAdminSidebar(activeKey, profile) {
 }
 
 export async function initAdminShell(activeKey) {
+  initThemeToggle();
   const session = await requireRoleSession(['admin'], document.getElementById('config-banner'));
   if (!session) return null;
 

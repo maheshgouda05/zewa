@@ -1,8 +1,8 @@
 // ============================================================================
 // ZEWA Admin – Overview (/admin)
 // ============================================================================
-import { initAdminShell, handleAdminError } from '../admin-shell.js?v=1';
-import { escapeHtml, formatCurrency, formatDateTime, statusBadge } from '../ui.js?v=5';
+import { initAdminShell, handleAdminError } from '../admin-shell.js?v=2';
+import { escapeHtml, formatCurrency, formatDateTime, statusBadge } from '../ui.js?v=6';
 
 let sb = null;
 

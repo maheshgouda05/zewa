@@ -13,8 +13,9 @@ import {
   setAlert,
   getBrowserLocation,
   initNetworkStatusWatcher,
-  formatFriendlyError
-} from './ui.js?v=5';
+  formatFriendlyError,
+  initThemeToggle
+} from './ui.js?v=6';
 
 export const ROLE_DASHBOARDS = {
   restaurant: '/pages/restaurant.html',
@@ -109,6 +110,7 @@ export async function fetchCurrentProfile(userId) {
  * Returns { sb, user, profile } or redirects / renders setup notice.
  */
 export async function requireRoleSession(allowedRoles, bannerEl = null) {
+  initThemeToggle();
   initNetworkStatusWatcher();
   const sb = getSupabaseClient();
   const isAdminOnly = Array.isArray(allowedRoles) && allowedRoles.length === 1 && allowedRoles[0] === 'admin';
@@ -173,6 +175,7 @@ export function bindSignOutButton(buttonEl) {
 }
 
 export async function initLandingPage() {
+  initThemeToggle();
   const banner = document.getElementById('config-banner');
   const navActions = document.getElementById('landing-nav-actions');
   const sb = getSupabaseClient();
@@ -191,6 +194,7 @@ export async function initLandingPage() {
         <a class="btn btn-primary" href="${getDashboardUrl(profile.role)}">Open ${profile.role} Dashboard</a>
         <button id="landing-signout-btn" class="btn btn-secondary" type="button">Sign Out</button>
       `;
+      initThemeToggle();
       bindSignOutButton(document.getElementById('landing-signout-btn'));
     }
   } catch {
@@ -199,6 +203,7 @@ export async function initLandingPage() {
 }
 
 export async function initLoginPage() {
+  initThemeToggle();
   initNetworkStatusWatcher();
   const banner = document.getElementById('config-banner');
   const alertBox = document.getElementById('auth-alert');
@@ -261,6 +266,7 @@ export async function initLoginPage() {
 }
 
 export async function initRegisterPage() {
+  initThemeToggle();
   initNetworkStatusWatcher();
   const banner = document.getElementById('config-banner');
   const alertBox = document.getElementById('auth-alert');

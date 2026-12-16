@@ -2,7 +2,7 @@
 // ZEWA Restaurant / Food Cart Dashboard
 // ============================================================================
 import { ZEWA_CONFIG } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=6';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=7';
 import {
   escapeHtml,
   formatCurrency,
@@ -13,7 +13,7 @@ import {
   wireTabs,
   formatFriendlyError,
   withButtonLock
-} from './ui.js?v=5';
+} from './ui.js?v=6';
 
 const PLACEHOLDER_IMG = '../assets/images/food-placeholder.svg';
 

@@ -1,7 +1,7 @@
 // ============================================================================
 // ZEWA Admin – Order Management (/admin/orders)
 // ============================================================================
-import { initAdminShell, openAdminModal, closeAdminModal, handleAdminError } from '../admin-shell.js?v=1';
+import { initAdminShell, openAdminModal, closeAdminModal, handleAdminError } from '../admin-shell.js?v=2';
 import {
   escapeHtml,
   formatCurrency,
@@ -9,7 +9,7 @@ import {
   statusBadge,
   showToast,
   withButtonLock
-} from '../ui.js?v=5';
+} from '../ui.js?v=6';
 
 let sb = null;
 let orders = [];

@@ -34,7 +34,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: var(--brand);
+  color: var(--brand-text);
   font-weight: 800;
   font-size: 1rem;
   letter-spacing: 0.02em;
@@ -97,7 +97,7 @@
 
 .admin-nav-link.active {
   background: var(--brand-soft);
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 .admin-nav-icon {
@@ -320,7 +320,7 @@
 }
 
 .table-wrap thead th {
-  background: #ece8de;
+  background: var(--table-head-bg);
   color: var(--text);
   font-weight: 700;
   font-size: 0.75rem;
@@ -331,11 +331,11 @@
 }
 
 .table-wrap tbody tr:nth-child(even) {
-  background: #faf9f5;
+  background: var(--table-stripe-bg);
 }
 
 .table-wrap tbody tr:hover {
-  background: #eff6f1;
+  background: var(--table-hover-bg);
 }
 
 .table-wrap tbody tr:last-child td {
