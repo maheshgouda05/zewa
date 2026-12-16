@@ -350,3 +350,94 @@ export function initThemeToggle() {
 
   return current;
 }
+
+export function isValidCoordinatePair(lat, lon) {
+  if (lat === null || lat === undefined || lon === null || lon === undefined) return false;
+  if (lat === '' || lon === '') return false;
+  const la = Number(lat);
+  const lo = Number(lon);
+  return Number.isFinite(la) && Number.isFinite(lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180 && (la !== 0 || lo !== 0);
+}
+
+export function parseGoogleMapsOrCoords(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+
+  const patterns = [
+    /@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|query|ll|center|destination|saddr|daddr)=(-?\d+(?:\.\d+)?)\s*(?:,|%2C)\s*(-?\d+(?:\.\d+)?)/i,
+    /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/
+  ];
+
+  for (const re of patterns) {
+    const match = raw.match(re);
+    if (!match) continue;
+    const lat = Number(match[1]);
+    const lon = Number(match[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+      return {
+        latitude: Number(lat.toFixed(6)),
+        longitude: Number(lon.toFixed(6))
+      };
+    }
+  }
+  return null;
+}
+
+export function buildGoogleMapsSearchUrl(lat, lon, address = '') {
+  if (isValidCoordinatePair(lat, lon)) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${Number(lat)},${Number(lon)}`)}`;
+  }
+  const cleanAddr = String(address || '').trim();
+  return cleanAddr
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanAddr)}`
+    : null;
+}
+
+export function buildGoogleMapsDirectionsUrl({
+  originLat = null,
+  originLon = null,
+  destLat = null,
+  destLon = null,
+  destAddress = '',
+  waypointLat = null,
+  waypointLon = null,
+  travelMode = 'driving'
+} = {}) {
+  const destination = isValidCoordinatePair(destLat, destLon)
+    ? `${Number(destLat)},${Number(destLon)}`
+    : String(destAddress || '').trim();
+  if (!destination) return null;
+
+  const params = new URLSearchParams({ api: '1', destination });
+  if (isValidCoordinatePair(originLat, originLon)) {
+    params.set('origin', `${Number(originLat)},${Number(originLon)}`);
+  }
+  if (isValidCoordinatePair(waypointLat, waypointLon)) {
+    params.set('waypoints', `${Number(waypointLat)},${Number(waypointLon)}`);
+  }
+  if (['driving', 'walking', 'bicycling', 'transit'].includes(travelMode)) {
+    params.set('travelmode', travelMode);
+  }
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+export function buildGoogleMapsEmbedUrl({
+  originLat = null,
+  originLon = null,
+  destLat = null,
+  destLon = null,
+  destAddress = '',
+  zoom = 15
+} = {}) {
+  const dest = isValidCoordinatePair(destLat, destLon)
+    ? `${Number(destLat)},${Number(destLon)}`
+    : String(destAddress || '').trim();
+  if (!dest) return null;
+
+  if (isValidCoordinatePair(originLat, originLon)) {
+    return `https://maps.google.com/maps?saddr=${encodeURIComponent(`${Number(originLat)},${Number(originLon)}`)}&daddr=${encodeURIComponent(dest)}&output=embed`;
+  }
+  return `https://maps.google.com/maps?q=${encodeURIComponent(dest)}&z=${zoom}&output=embed`;
+}

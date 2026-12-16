@@ -458,6 +458,73 @@ tr:last-child td {
   margin-bottom: 12px;
 }
 
+.map-modal-box {
+  max-width: 640px;
+}
+
+.map-search-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.map-search-row input {
+  flex: 1;
+}
+
+.map-picker-canvas {
+  width: 100%;
+  height: 270px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  margin-bottom: 12px;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.map-picker-frame {
+  width: 100%;
+  height: 270px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  display: block;
+}
+
+.delivery-map-tracker {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+}
+
+.delivery-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.delivery-map-frame {
+  width: 100%;
+  height: 230px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  display: block;
+  margin-bottom: 10px;
+}
+
+.delivery-map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 @media (max-width: 1024px) {
   .market-layout {
     grid-template-columns: 1fr;

@@ -1,7 +1,7 @@
 // ============================================================================
 // ZEWA Delivery Partner Dashboard
 // ============================================================================
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=7';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=8';
 import {
   escapeHtml,
   formatCurrency,
@@ -10,10 +10,14 @@ import {
   showToast,
   setAlert,
   getBrowserLocation,
+  buildGoogleMapsSearchUrl,
+  buildGoogleMapsDirectionsUrl,
+  buildGoogleMapsEmbedUrl,
+  isValidCoordinatePair,
   wireTabs,
   formatFriendlyError,
   withButtonLock
-} from './ui.js?v=6';
+} from './ui.js?v=7';
 
 let sb = null;
 let currentUser = null;
@@ -74,9 +78,9 @@ async function loadPartner() {
     ? `${partner.vehicle_type} (${partner.vehicle_number})`
     : partner.vehicle_type;
 
-  if (partner.current_latitude && partner.current_longitude) {
+  if (isValidCoordinatePair(partner.current_latitude, partner.current_longitude)) {
     document.getElementById('partner-location-text').textContent =
-      `GPS set at ${partner.current_latitude.toFixed(4)}, ${partner.current_longitude.toFixed(4)}`;
+      `GPS set at ${Number(partner.current_latitude).toFixed(4)}, ${Number(partner.current_longitude).toFixed(4)}`;
   }
 }
 
@@ -112,14 +116,79 @@ async function loadAssignments() {
   renderAssignments();
 }
 
-function buildMapsUrl(lat, lon, address) {
-  if (lat !== null && lat !== undefined && lon !== null && lon !== undefined && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lon}`)}`;
-  }
-  if (address && String(address).trim()) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(address).trim())}`;
-  }
-  return null;
+function getTravelModeForVehicle(vehicleType) {
+  if (vehicleType === 'bicycle') return 'bicycling';
+  if (vehicleType === 'on_foot') return 'walking';
+  return 'driving';
+}
+
+function renderPostAcceptGoogleMapsTracker(assign, order) {
+  if (!['accepted', 'picked_up'].includes(assign.status)) return '';
+  if (['delivered', 'completed', 'cancelled'].includes(order.status)) return '';
+
+  const headingToCustomer = assign.status === 'picked_up';
+  const targetLat = headingToCustomer ? order.delivery_latitude : order.restaurant?.latitude;
+  const targetLon = headingToCustomer ? order.delivery_longitude : order.restaurant?.longitude;
+  const targetAddr = headingToCustomer ? order.delivery_address : order.restaurant?.address;
+  const stepLabel = headingToCustomer
+    ? `Step 2: Navigate to Customer Drop (${order.customer?.full_name || 'Customer'})`
+    : `Step 1: Navigate to Kitchen Pickup (${order.restaurant?.name || 'Kitchen'})`;
+
+  const travelMode = getTravelModeForVehicle(partner?.vehicle_type);
+  const originLat = partner?.current_latitude;
+  const originLon = partner?.current_longitude;
+
+  const activeRouteUrl = buildGoogleMapsDirectionsUrl({
+    originLat,
+    originLon,
+    destLat: targetLat,
+    destLon: targetLon,
+    destAddress: targetAddr,
+    travelMode
+  });
+
+  const fullTripUrl = buildGoogleMapsDirectionsUrl({
+    originLat,
+    originLon,
+    waypointLat: order.restaurant?.latitude,
+    waypointLon: order.restaurant?.longitude,
+    destLat: order.delivery_latitude,
+    destLon: order.delivery_longitude,
+    destAddress: order.delivery_address,
+    travelMode
+  });
+
+  const embedUrl = buildGoogleMapsEmbedUrl({
+    originLat,
+    originLon,
+    destLat: targetLat,
+    destLon: targetLon,
+    destAddress: targetAddr
+  });
+
+  return `
+    <div class="delivery-map-tracker">
+      <div class="delivery-map-head">
+        <div>
+          <span class="badge ${headingToCustomer ? 'badge-amber' : 'badge-info'}">${headingToCustomer ? 'Drop Leg' : 'Pickup Leg'}</span>
+          <strong style="margin-left: 6px; font-size: 0.92rem;">${escapeHtml(stepLabel)}</strong>
+        </div>
+        ${embedUrl ? '<button class="btn btn-ghost btn-sm js-toggle-live-map" type="button">Hide Map</button>' : ''}
+      </div>
+      ${embedUrl
+        ? `<iframe class="delivery-map-frame" src="${escapeHtml(embedUrl)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Google Maps Live Delivery Route"></iframe>`
+        : '<p class="help-text" style="margin: 0 0 10px;">Coordinates missing for destination address.</p>'}
+      <div class="delivery-map-actions">
+        ${activeRouteUrl
+          ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(activeRouteUrl)}" target="_blank" rel="noopener noreferrer">Track Active Route in Google Maps &nearr;</a>`
+          : ''}
+        ${!headingToCustomer && fullTripUrl
+          ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(fullTripUrl)}" target="_blank" rel="noopener noreferrer">Full Route (Pickup &rarr; Drop) &nearr;</a>`
+          : ''}
+        <button class="btn btn-secondary btn-sm js-refresh-route-gps" type="button">Refresh My GPS &amp; Route</button>
+      </div>
+    </div>
+  `;
 }
 
 function renderAssignmentCard(assign, isActive) {
@@ -130,8 +199,9 @@ function renderAssignmentCard(assign, isActive) {
     .map((oi) => `<li>${oi.quantity} &times; ${escapeHtml(oi.food_name)}</li>`)
     .join('');
 
-  const pickupMapUrl = buildMapsUrl(order.restaurant?.latitude, order.restaurant?.longitude, order.restaurant?.address);
-  const dropMapUrl = buildMapsUrl(order.delivery_latitude, order.delivery_longitude, order.delivery_address);
+  const pickupMapUrl = buildGoogleMapsSearchUrl(order.restaurant?.latitude, order.restaurant?.longitude, order.restaurant?.address);
+  const dropMapUrl = buildGoogleMapsSearchUrl(order.delivery_latitude, order.delivery_longitude, order.delivery_address);
+  const liveTrackerHtml = isActive ? renderPostAcceptGoogleMapsTracker(assign, order) : '';
 
   let actionsHtml = '';
   if (assign.status === 'offered') {
@@ -198,6 +268,7 @@ function renderAssignmentCard(assign, isActive) {
 
       <ul style="margin: 0 0 12px; padding-left: 18px; font-size: 0.9rem;">${itemsHtml}</ul>
       ${order.customer_notes ? `<p class="help-text" style="margin: 0 0 10px;">Note: ${escapeHtml(order.customer_notes)}</p>` : ''}
+      ${liveTrackerHtml}
 
       ${isActive && actionsHtml ? `<div class="order-actions">${actionsHtml}</div>` : ''}
     </article>
@@ -231,6 +302,18 @@ function renderAssignments() {
     pastEl.innerHTML = pastList.map((a) => renderAssignmentCard(a, false)).join('');
   }
 
+  activeEl.querySelectorAll('.js-toggle-live-map').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const tracker = btn.closest('.delivery-map-tracker');
+      const frame = tracker?.querySelector('.delivery-map-frame');
+      if (!frame) return;
+      const isHidden = frame.classList.toggle('hidden');
+      btn.textContent = isHidden ? 'Show Live Map' : 'Hide Map';
+    })
+  );
+  activeEl.querySelectorAll('.js-refresh-route-gps').forEach((btn) =>
+    btn.addEventListener('click', () => captureAndSavePartnerGps(btn))
+  );
   activeEl.querySelectorAll('.js-accept').forEach((btn) =>
     btn.addEventListener('click', () => respondAssignment(btn.dataset.id, true, null, btn))
   );
@@ -298,7 +381,12 @@ async function respondAssignment(assignmentId, accept, reason = null, triggerBtn
         p_reason: reason
       });
       if (error) throw error;
-      showToast(accept ? 'Delivery accepted!' : 'Delivery rejected and passed to next partner.', 'success');
+      showToast(
+        accept
+          ? 'Delivery accepted! Google Maps live tracking is now active on this order.'
+          : 'Delivery rejected and passed to next partner.',
+        'success'
+      );
       await Promise.all([loadPartner(), loadAssignments()]);
     } catch (err) {
       showToast(formatFriendlyError(err, 'Failed to respond to assignment.'), 'error');
@@ -327,6 +415,34 @@ async function updateDeliveryStatus(assignmentId, newStatus, pickupCode = null, 
   });
 }
 
+async function savePartnerCoords(latitude, longitude) {
+  const { error } = await sb
+    .from('delivery_partners')
+    .update({
+      current_latitude: latitude,
+      current_longitude: longitude,
+      last_location_at: new Date().toISOString()
+    })
+    .eq('id', partner.id);
+  if (error) throw error;
+  if (partner.is_available) {
+    await sb.rpc('claim_available_assignments_for_partner');
+  }
+  await Promise.all([loadPartner(), loadAssignments()]);
+}
+
+async function captureAndSavePartnerGps(triggerBtn) {
+  await withButtonLock(triggerBtn, 'Updating GPS...', async () => {
+    try {
+      const coords = await getBrowserLocation();
+      await savePartnerCoords(coords.latitude, coords.longitude);
+      showToast('GPS location updated & route refreshed.', 'success');
+    } catch (err) {
+      showToast(formatFriendlyError(err, 'Could not update location.'), 'warning');
+    }
+  });
+}
+
 function setupEventHandlers() {
   wireTabs(document);
   bindSignOutButton(document.getElementById('signout-btn'));
@@ -351,32 +467,8 @@ function setupEventHandlers() {
     }
   });
 
-  async function savePartnerCoords(latitude, longitude) {
-    const { error } = await sb
-      .from('delivery_partners')
-      .update({
-        current_latitude: latitude,
-        current_longitude: longitude,
-        last_location_at: new Date().toISOString()
-      })
-      .eq('id', partner.id);
-    if (error) throw error;
-    if (partner.is_available) {
-      await sb.rpc('claim_available_assignments_for_partner');
-    }
-    await Promise.all([loadPartner(), loadAssignments()]);
-  }
-
-  document.getElementById('update-gps-btn').addEventListener('click', async (ev) => {
-    await withButtonLock(ev.currentTarget, 'Updating GPS...', async () => {
-      try {
-        const coords = await getBrowserLocation();
-        await savePartnerCoords(coords.latitude, coords.longitude);
-        showToast('GPS location updated.', 'success');
-      } catch (err) {
-        showToast(formatFriendlyError(err, 'Could not update location.'), 'warning');
-      }
-    });
+  document.getElementById('update-gps-btn').addEventListener('click', (ev) => {
+    captureAndSavePartnerGps(ev.currentTarget);
   });
 }
 

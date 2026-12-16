@@ -15,7 +15,7 @@ import {
   initNetworkStatusWatcher,
   formatFriendlyError,
   initThemeToggle
-} from './ui.js?v=6';
+} from './ui.js?v=7';
 
 export const ROLE_DASHBOARDS = {
   restaurant: '/pages/restaurant.html',

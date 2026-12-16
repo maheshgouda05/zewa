@@ -6,8 +6,10 @@
   <title>Customer Marketplace – ZEWA</title>
   <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
   <link rel="stylesheet" href="../css/style.css?v=2">
-  <link rel="stylesheet" href="../css/dashboard.css?v=2">
+  <link rel="stylesheet" href="../css/dashboard.css?v=4">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -34,7 +36,8 @@
         <p id="location-status-text">Allow location access to sort kitchens by distance.</p>
       </div>
       <div class="dash-header-actions">
-        <button id="enable-location-btn" class="btn btn-secondary btn-sm" type="button">Allow / Refresh Location</button>
+        <button id="set-map-location-btn" class="btn btn-primary btn-sm" type="button">Set Location on Map</button>
+        <button id="enable-location-btn" class="btn btn-secondary btn-sm" type="button">Use Current GPS</button>
         <button id="refresh-feed-btn" class="btn btn-ghost btn-sm" type="button">Refresh Listings</button>
       </div>
     </div>
@@ -126,8 +129,12 @@
             </div>
 
             <div id="delivery-address-group" class="form-group">
-              <label for="delivery-address">Delivery Address</label>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                <label for="delivery-address" style="margin-bottom:0;">Delivery Address</label>
+                <button id="pick-delivery-map-btn" class="btn btn-secondary btn-sm" type="button">Set on Map</button>
+              </div>
               <input id="delivery-address" type="text" placeholder="Flat / Street / Landmark">
+              <div id="delivery-coords-hint" class="help-text" style="margin-top:4px;"></div>
             </div>
 
             <div class="form-group">
@@ -167,6 +174,58 @@
     </section>
   </main>
 
-  <script type="module" src="../js/customer.js?v=10"></script>
+  <!-- Modal: Set Customer Location on Map -->
+  <div id="customer-location-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cust-loc-modal-title">
+    <div class="modal-box map-modal-box">
+      <div class="modal-head">
+        <h2 id="cust-loc-modal-title">Set Location on Map</h2>
+        <button id="close-cust-location-modal" class="btn btn-ghost btn-sm" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="map-search-row">
+        <input id="cust-map-search-input" type="search" placeholder="Search area / street or paste Google Maps link...">
+        <button id="cust-map-find-btn" class="btn btn-secondary btn-sm" type="button">Find</button>
+        <button id="cust-map-gps-btn" class="btn btn-secondary btn-sm" type="button">Use GPS</button>
+      </div>
+
+      <div id="customer-map-canvas" class="map-picker-canvas" aria-label="Interactive location picker map"></div>
+      <div id="customer-map-fallback" class="map-picker-canvas hidden"></div>
+
+      <p class="help-text" style="margin: 0 0 12px;">
+        Click or drag the map pin to set your delivery spot, or open
+        <a href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer" style="font-weight:600;">Google Maps &nearr;</a>
+        and paste a shared Google Maps link above.
+      </p>
+
+      <form id="customer-location-form">
+        <div class="form-group">
+          <label for="cust-loc-address">Delivery / Street Address</label>
+          <input id="cust-loc-address" type="text" required minlength="3" placeholder="Flat / Building / Street / Landmark">
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="cust-loc-lat">Latitude</label>
+            <input id="cust-loc-lat" type="number" step="any" min="-90" max="90" required placeholder="12.9716">
+          </div>
+          <div class="form-group">
+            <label for="cust-loc-lon">Longitude</label>
+            <input id="cust-loc-lon" type="number" step="any" min="-180" max="180" required placeholder="77.5946">
+          </div>
+        </div>
+
+        <p id="cust-loc-status" class="help-text hidden" style="margin: 0 0 12px;"></p>
+
+        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center;">
+          <a id="cust-open-gmaps-link" class="btn btn-secondary btn-sm" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer">
+            Open in Google Maps &nearr;
+          </a>
+          <button id="cust-loc-save-btn" class="btn btn-primary" type="submit">Save Map Location</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="../js/customer.js?v=11"></script>
 </body>
 </html>

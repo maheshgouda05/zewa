@@ -2,7 +2,7 @@
 // ZEWA Customer Marketplace & Order Tracking
 // ============================================================================
 import { ZEWA_CONFIG, isPaymentConfigured } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=7';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=8';
 import {
   escapeHtml,
   formatCurrency,
@@ -12,10 +12,14 @@ import {
   showToast,
   setAlert,
   getBrowserLocation,
+  parseGoogleMapsOrCoords,
+  buildGoogleMapsSearchUrl,
+  buildGoogleMapsEmbedUrl,
+  isValidCoordinatePair,
   wireTabs,
   formatFriendlyError,
   withButtonLock
-} from './ui.js?v=6';
+} from './ui.js?v=7';
 
 const PLACEHOLDER_IMG = '../assets/images/food-placeholder.svg';
 
@@ -29,6 +33,9 @@ let cart = []; // [{ food_item_id, restaurant_id, restaurant_name, name, dynamic
 let countdownTimer = null;
 let searchDebounceTimer = null;
 let isPlacingOrder = false;
+let customerMap = null;
+let customerMarker = null;
+let custAddressAutoFilled = false;
 
 function getCartStorageKey() {
   return currentUser ? `zewa-cart-${currentUser.id}` : 'zewa-cart-guest';
@@ -154,15 +161,52 @@ async function checkRestrictions() {
   }
 }
 
-async function saveCustomerCoords(latitude, longitude) {
+function updateLocationUi() {
+  const statusEl = document.getElementById('location-status-text');
+  const hintEl = document.getElementById('delivery-coords-hint');
+  const hasCoords = isValidCoordinatePair(userCoords.latitude, userCoords.longitude);
+
+  if (statusEl) {
+    statusEl.textContent = hasCoords
+      ? `Showing nearby kitchens from ${Number(userCoords.latitude).toFixed(4)}, ${Number(userCoords.longitude).toFixed(4)}`
+      : 'Set your location on the map or allow GPS to sort kitchens by distance.';
+  }
+
+  if (hintEl) {
+    if (hasCoords) {
+      const mapsUrl = buildGoogleMapsSearchUrl(userCoords.latitude, userCoords.longitude);
+      hintEl.innerHTML =
+        `Delivery pin set (${Number(userCoords.latitude).toFixed(4)}, ${Number(userCoords.longitude).toFixed(4)})` +
+        (mapsUrl ? ` &bull; <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer">View on Google Maps &nearr;</a>` : '');
+    } else {
+      hintEl.textContent = 'No map pin set yet — tap "Set on Map" so delivery partners can navigate directly to you.';
+    }
+  }
+}
+
+async function saveCustomerCoords(latitude, longitude, addressText = null) {
   userCoords = { latitude, longitude };
-  document.getElementById('location-status-text').textContent =
-    `Showing nearby kitchens from ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+  const updatePayload = { last_latitude: latitude, last_longitude: longitude };
+  if (typeof addressText === 'string' && addressText.trim().length >= 3) {
+    updatePayload.address_text = addressText.trim();
+  }
+
   const { error } = await sb
     .from('profiles')
-    .update({ last_latitude: latitude, last_longitude: longitude })
+    .update(updatePayload)
     .eq('id', currentUser.id);
   if (error) throw error;
+
+  if (updatePayload.address_text) {
+    currentProfile.address_text = updatePayload.address_text;
+    const addrInput = document.getElementById('delivery-address');
+    if (addrInput) addrInput.value = updatePayload.address_text;
+    savePersistedCart();
+  }
+  currentProfile.last_latitude = latitude;
+  currentProfile.last_longitude = longitude;
+
+  updateLocationUi();
   await loadListings();
 }
 
@@ -174,12 +218,12 @@ async function requestLocation(saveToProfile = true) {
       await saveCustomerCoords(coords.latitude, coords.longitude);
     } else {
       userCoords = coords;
-      statusEl.textContent = `Showing nearby kitchens from ${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
+      updateLocationUi();
       await loadListings();
     }
     showToast('Location updated.', 'success');
   } catch (err) {
-    statusEl.textContent = 'Showing all kitchens (allow location anytime to sort by distance).';
+    statusEl.textContent = 'Showing all kitchens (set your location on map or allow GPS anytime).';
     showToast(formatFriendlyError(err, 'Could not detect your location.'), 'warning');
   }
 }
@@ -697,7 +741,11 @@ function setupEventHandlers() {
   bindSignOutButton(document.getElementById('signout-btn'));
 
   document.getElementById('enable-location-btn').addEventListener('click', () => requestLocation(true));
+  document.getElementById('set-map-location-btn').addEventListener('click', () => openCustomerLocationModal());
+  document.getElementById('pick-delivery-map-btn').addEventListener('click', () => openCustomerLocationModal());
   document.getElementById('refresh-feed-btn').addEventListener('click', loadListings);
+
+  setupLocationModal();
 
   ['filter-search', 'filter-category', 'filter-dietary', 'filter-distance'].forEach((id) => {
     const el = document.getElementById(id);
@@ -785,6 +833,275 @@ function setupEventHandlers() {
   });
 }
 
+function updateModalGoogleMapsPreview(lat, lon, address) {
+  const linkEl = document.getElementById('cust-open-gmaps-link');
+  const url = buildGoogleMapsSearchUrl(lat, lon, address);
+  if (linkEl) {
+    linkEl.href = url || 'https://www.google.com/maps';
+  }
+
+  const fallbackEl = document.getElementById('customer-map-fallback');
+  if (fallbackEl && !fallbackEl.classList.contains('hidden')) {
+    const embedUrl = buildGoogleMapsEmbedUrl({ destLat: lat, destLon: lon, destAddress: address });
+    if (embedUrl) {
+      fallbackEl.innerHTML = `<iframe class="map-picker-frame" src="${escapeHtml(embedUrl)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Google Maps Location Preview"></iframe>`;
+    }
+  }
+}
+
+async function reverseGeocodeCoords(lat, lon) {
+  const addrInput = document.getElementById('cust-loc-address');
+  if (!addrInput) return;
+  if (addrInput.value.trim() && !custAddressAutoFilled) return;
+
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data?.display_name && (!addrInput.value.trim() || custAddressAutoFilled)) {
+      addrInput.value = data.display_name;
+      custAddressAutoFilled = true;
+    }
+  } catch {
+    // Ignore reverse geocoding failures silently
+  }
+}
+
+function setModalPinCoordinates(lat, lon, { panMap = true, shouldReverseGeocode = false } = {}) {
+  const fixedLat = Number(Number(lat).toFixed(6));
+  const fixedLon = Number(Number(lon).toFixed(6));
+  document.getElementById('cust-loc-lat').value = fixedLat;
+  document.getElementById('cust-loc-lon').value = fixedLon;
+
+  if (customerMarker) {
+    customerMarker.setLatLng([fixedLat, fixedLon]);
+  }
+  if (customerMap && panMap) {
+    customerMap.setView([fixedLat, fixedLon], Math.max(customerMap.getZoom() || 15, 15));
+  }
+
+  const addrVal = document.getElementById('cust-loc-address').value.trim();
+  updateModalGoogleMapsPreview(fixedLat, fixedLon, addrVal);
+
+  const statusEl = document.getElementById('cust-loc-status');
+  statusEl.textContent = `Pinned at ${fixedLat}, ${fixedLon}`;
+  statusEl.classList.remove('hidden');
+
+  if (shouldReverseGeocode) {
+    reverseGeocodeCoords(fixedLat, fixedLon);
+  }
+}
+
+function initCustomerMapWidget(initialLat, initialLon, hasSavedCoords) {
+  const canvasEl = document.getElementById('customer-map-canvas');
+  const fallbackEl = document.getElementById('customer-map-fallback');
+
+  if (typeof window.L === 'undefined') {
+    canvasEl.classList.add('hidden');
+    fallbackEl.classList.remove('hidden');
+    updateModalGoogleMapsPreview(initialLat, initialLon, document.getElementById('cust-loc-address').value.trim());
+    return;
+  }
+
+  canvasEl.classList.remove('hidden');
+  fallbackEl.classList.add('hidden');
+
+  if (!customerMap) {
+    customerMap = window.L.map(canvasEl).setView([initialLat, initialLon], hasSavedCoords ? 15 : 5);
+    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(customerMap);
+
+    customerMarker = window.L.marker([initialLat, initialLon], { draggable: true }).addTo(customerMap);
+
+    customerMap.on('click', (ev) => {
+      setModalPinCoordinates(ev.latlng.lat, ev.latlng.lng, { panMap: false, shouldReverseGeocode: true });
+    });
+
+    customerMarker.on('dragend', () => {
+      const pos = customerMarker.getLatLng();
+      setModalPinCoordinates(pos.lat, pos.lng, { panMap: false, shouldReverseGeocode: true });
+    });
+  } else {
+    customerMarker.setLatLng([initialLat, initialLon]);
+    customerMap.setView([initialLat, initialLon], hasSavedCoords ? 15 : 5);
+  }
+
+  setTimeout(() => {
+    if (customerMap) customerMap.invalidateSize();
+  }, 80);
+}
+
+function openCustomerLocationModal() {
+  const modal = document.getElementById('customer-location-modal');
+  const addrInput = document.getElementById('cust-loc-address');
+  const cartAddr = document.getElementById('delivery-address').value.trim();
+  const initialAddr = cartAddr || currentProfile?.address_text || '';
+  addrInput.value = initialAddr;
+  custAddressAutoFilled = !initialAddr;
+
+  document.getElementById('cust-map-search-input').value = '';
+  const hasSaved = isValidCoordinatePair(userCoords.latitude, userCoords.longitude);
+  const startLat = hasSaved ? Number(userCoords.latitude) : 12.9716;
+  const startLon = hasSaved ? Number(userCoords.longitude) : 77.5946;
+
+  document.getElementById('cust-loc-lat').value = hasSaved ? startLat : '';
+  document.getElementById('cust-loc-lon').value = hasSaved ? startLon : '';
+
+  const statusEl = document.getElementById('cust-loc-status');
+  if (hasSaved) {
+    statusEl.textContent = `Current saved pin: ${startLat}, ${startLon}`;
+    statusEl.classList.remove('hidden');
+  } else {
+    statusEl.textContent = 'Search an address, paste a Google Maps link, tap Use GPS, or drag the pin on the map.';
+    statusEl.classList.remove('hidden');
+  }
+
+  modal.classList.remove('hidden');
+  initCustomerMapWidget(startLat, startLon, hasSaved);
+  updateModalGoogleMapsPreview(hasSaved ? startLat : null, hasSaved ? startLon : null, initialAddr);
+}
+
+function setupLocationModal() {
+  const modal = document.getElementById('customer-location-modal');
+  const searchInput = document.getElementById('cust-map-search-input');
+  const addrInput = document.getElementById('cust-loc-address');
+  const latInput = document.getElementById('cust-loc-lat');
+  const lonInput = document.getElementById('cust-loc-lon');
+  const statusEl = document.getElementById('cust-loc-status');
+
+  document.getElementById('close-cust-location-modal').addEventListener('click', () => {
+    modal.classList.add('hidden');
+  });
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) modal.classList.add('hidden');
+  });
+
+  addrInput.addEventListener('input', () => {
+    custAddressAutoFilled = false;
+  });
+
+  const syncFromManualCoords = () => {
+    const la = Number(latInput.value);
+    const lo = Number(lonInput.value);
+    if (isValidCoordinatePair(la, lo)) {
+      if (customerMarker) customerMarker.setLatLng([la, lo]);
+      if (customerMap) customerMap.setView([la, lo], Math.max(customerMap.getZoom() || 15, 15));
+      updateModalGoogleMapsPreview(la, lo, addrInput.value.trim());
+    }
+  };
+  latInput.addEventListener('change', syncFromManualCoords);
+  lonInput.addEventListener('change', syncFromManualCoords);
+
+  async function findFromSearchInput() {
+    const query = searchInput.value.trim();
+    if (!query) {
+      showToast('Enter an area/street or paste a Google Maps link.', 'warning');
+      return;
+    }
+
+    const parsed = parseGoogleMapsOrCoords(query);
+    if (parsed) {
+      setModalPinCoordinates(parsed.latitude, parsed.longitude, { panMap: true, shouldReverseGeocode: true });
+      statusEl.textContent = `Extracted coordinates from Google Maps (${parsed.latitude}, ${parsed.longitude}).`;
+      statusEl.classList.remove('hidden');
+      showToast('Pin moved to Google Maps coordinates.', 'success');
+      return;
+    }
+
+    const findBtn = document.getElementById('cust-map-find-btn');
+    await withButtonLock(findBtn, 'Searching...', async () => {
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`
+        );
+        if (!res.ok) throw new Error('Map search request failed.');
+        const results = await res.json();
+        if (!Array.isArray(results) || results.length === 0) {
+          showToast('Place not found. Try a broader area name or paste a Google Maps link.', 'warning');
+          return;
+        }
+        const hit = results[0];
+        const lat = Number(hit.lat);
+        const lon = Number(hit.lon);
+        if (!addrInput.value.trim() || custAddressAutoFilled) {
+          addrInput.value = hit.display_name || query;
+          custAddressAutoFilled = true;
+        }
+        setModalPinCoordinates(lat, lon, { panMap: true, shouldReverseGeocode: false });
+        showToast('Location found on map.', 'success');
+      } catch (err) {
+        showToast(formatFriendlyError(err, 'Could not search location. Try pasting a Google Maps link or coordinates.'), 'warning');
+      }
+    });
+  }
+
+  document.getElementById('cust-map-find-btn').addEventListener('click', findFromSearchInput);
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      findFromSearchInput();
+    }
+  });
+  searchInput.addEventListener('paste', () => {
+    setTimeout(() => {
+      const parsed = parseGoogleMapsOrCoords(searchInput.value);
+      if (parsed) {
+        setModalPinCoordinates(parsed.latitude, parsed.longitude, { panMap: true, shouldReverseGeocode: true });
+        showToast('Google Maps pin imported!', 'success');
+      }
+    }, 20);
+  });
+
+  document.getElementById('cust-map-gps-btn').addEventListener('click', async (ev) => {
+    await withButtonLock(ev.currentTarget, 'Locating...', async () => {
+      try {
+        const coords = await getBrowserLocation();
+        setModalPinCoordinates(coords.latitude, coords.longitude, { panMap: true, shouldReverseGeocode: true });
+        showToast('Current GPS pin set.', 'success');
+      } catch (err) {
+        showToast(formatFriendlyError(err, 'Could not detect GPS location.'), 'warning');
+      }
+    });
+  });
+
+  document.getElementById('customer-location-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const address = addrInput.value.trim();
+    const latRaw = latInput.value.trim();
+    const lonRaw = lonInput.value.trim();
+    const lat = Number(latRaw);
+    const lon = Number(lonRaw);
+
+    if (address.length < 3) {
+      showToast('Enter a delivery address (at least 3 characters).', 'warning');
+      return;
+    }
+    if (!latRaw || !lonRaw || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+      showToast('Set a valid pin or enter latitude between -90 and 90.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+      showToast('Enter a valid longitude between -180 and 180.', 'warning');
+      return;
+    }
+
+    const saveBtn = document.getElementById('cust-loc-save-btn');
+    await withButtonLock(saveBtn, 'Saving...', async () => {
+      try {
+        await saveCustomerCoords(lat, lon, address);
+        modal.classList.add('hidden');
+        showToast('Delivery location and map pin saved!', 'success');
+      } catch (err) {
+        showToast(formatFriendlyError(err, 'Could not save location.'), 'error');
+      }
+    });
+  });
+}
+
 function subscribeRealtime() {
   sb.channel(`customer-${currentUser.id}`)
     .on(
@@ -831,9 +1148,8 @@ async function init() {
       latitude: currentProfile.last_latitude,
       longitude: currentProfile.last_longitude
     };
-    document.getElementById('location-status-text').textContent =
-      `Using saved location (${userCoords.latitude.toFixed(4)}, ${userCoords.longitude.toFixed(4)})`;
   }
+  updateLocationUi();
 
   loadPersistedCart();
   setupEventHandlers();
