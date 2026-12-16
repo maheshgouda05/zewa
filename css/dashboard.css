@@ -449,6 +449,15 @@ tr:last-child td {
   font-size: 0.9rem;
 }
 
+.geo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
 @media (max-width: 1024px) {
   .market-layout {
     grid-template-columns: 1fr;

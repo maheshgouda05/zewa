@@ -10,6 +10,7 @@ import {
   statusBadge,
   showToast,
   setAlert,
+  getBrowserLocation,
   wireTabs,
   formatFriendlyError,
   withButtonLock
@@ -164,9 +165,22 @@ async function loadRestaurant() {
     openToggle.disabled = false;
   }
 
-  document.getElementById('restaurant-title').textContent = restaurant.name;
-  document.getElementById('restaurant-subtitle').textContent = `${restaurant.business_type.replace('_', ' ')} • ${restaurant.address}`;
+  renderRestaurantHeader();
+}
 
+function renderRestaurantHeader() {
+  if (!restaurant) return;
+  document.getElementById('restaurant-title').textContent = restaurant.name;
+  const lat = Number(restaurant.latitude);
+  const lon = Number(restaurant.longitude);
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0);
+  const locNote = hasCoords
+    ? `GPS: ${lat.toFixed(4)}, ${lon.toFixed(4)}`
+    : 'GPS not set (click Edit Collection Location)';
+  document.getElementById('restaurant-subtitle').textContent =
+    `${restaurant.business_type.replace('_', ' ')} • ${restaurant.address} • ${locNote}`;
+
+  const openToggle = document.getElementById('toggle-kitchen-open');
   openToggle.checked = Boolean(restaurant.is_open);
   document.getElementById('kitchen-open-label').textContent = restaurant.is_open ? 'Kitchen Open' : 'Kitchen Closed';
 }
@@ -468,6 +482,20 @@ function openEditFoodModal(foodId) {
   document.getElementById('edit-food-modal').classList.remove('hidden');
 }
 
+function openEditLocationModal() {
+  if (!restaurant) return;
+  document.getElementById('edit-loc-address').value = restaurant.address || '';
+  document.getElementById('edit-loc-lat').value =
+    Number.isFinite(Number(restaurant.latitude)) ? restaurant.latitude : '';
+  document.getElementById('edit-loc-lon').value =
+    Number.isFinite(Number(restaurant.longitude)) ? restaurant.longitude : '';
+
+  const statusEl = document.getElementById('edit-loc-status');
+  statusEl.textContent = '';
+  statusEl.classList.add('hidden');
+  document.getElementById('edit-location-modal').classList.remove('hidden');
+}
+
 async function toggleFoodAvailability(foodId, triggerBtn = null) {
   const item = foodItems.find((f) => f.id === foodId);
   if (!item) return;
@@ -728,6 +756,105 @@ function setupEventHandlers() {
       btn.disabled = false;
       btn.textContent = 'Save Changes';
     }
+  });
+
+  // Edit food collection location modal
+  const locModal = document.getElementById('edit-location-modal');
+  const locStatus = document.getElementById('edit-loc-status');
+
+  document.getElementById('edit-location-btn').addEventListener('click', async () => {
+    if (!restaurant) {
+      try {
+        await loadRestaurant();
+      } catch (err) {
+        showToast(formatFriendlyError(err, 'Unable to load kitchen details.'), 'error');
+        return;
+      }
+    }
+    if (!restaurant) {
+      showToast('Kitchen record not found. Please refresh or re-login.', 'warning');
+      return;
+    }
+    openEditLocationModal();
+  });
+
+  document.getElementById('close-edit-location-modal').addEventListener('click', () => {
+    locModal.classList.add('hidden');
+  });
+
+  locModal.addEventListener('click', (e) => {
+    if (e.target === locModal) {
+      locModal.classList.add('hidden');
+    }
+  });
+
+  document.getElementById('use-current-location-btn').addEventListener('click', async () => {
+    const geoBtn = document.getElementById('use-current-location-btn');
+    await withButtonLock(geoBtn, 'Detecting...', async () => {
+      try {
+        const coords = await getBrowserLocation();
+        document.getElementById('edit-loc-lat').value = coords.latitude;
+        document.getElementById('edit-loc-lon').value = coords.longitude;
+        locStatus.textContent = `Current GPS captured (${coords.latitude}, ${coords.longitude}). Check your pickup address above and click Save Collection Location.`;
+        locStatus.classList.remove('hidden');
+        showToast('Current GPS coordinates captured.', 'success');
+      } catch (err) {
+        locStatus.textContent = err.message || 'Unable to access current GPS location.';
+        locStatus.classList.remove('hidden');
+        showToast(err.message || 'Unable to get current location.', 'warning');
+      }
+    });
+  });
+
+  document.getElementById('edit-location-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!restaurant) {
+      showToast('Kitchen record not loaded. Refresh and try again.', 'warning');
+      return;
+    }
+
+    const address = document.getElementById('edit-loc-address').value.trim();
+    const latRaw = document.getElementById('edit-loc-lat').value.trim();
+    const lonRaw = document.getElementById('edit-loc-lon').value.trim();
+    const lat = Number(latRaw);
+    const lon = Number(lonRaw);
+
+    if (address.length < 3) {
+      showToast('Enter a collection address (at least 3 characters).', 'warning');
+      return;
+    }
+    if (!latRaw || !lonRaw || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+      showToast('Enter a valid latitude between -90 and 90.', 'warning');
+      return;
+    }
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+      showToast('Enter a valid longitude between -180 and 180.', 'warning');
+      return;
+    }
+
+    const saveBtn = document.getElementById('edit-loc-submit');
+    await withButtonLock(saveBtn, 'Saving...', async () => {
+      try {
+        const { data, error } = await sb
+          .from('restaurants')
+          .update({
+            address,
+            latitude: lat,
+            longitude: lon
+          })
+          .eq('id', restaurant.id)
+          .select('*')
+          .single();
+        if (error) throw error;
+
+        restaurant = data || { ...restaurant, address, latitude: lat, longitude: lon };
+        renderRestaurantHeader();
+        locModal.classList.add('hidden');
+        showToast('Food collection location updated.', 'success');
+      } catch (err) {
+        showToast(formatFriendlyError(err, 'Unable to save collection location.'), 'error');
+      }
+    });
   });
 }
 
