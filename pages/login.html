@@ -6,7 +6,7 @@
   <title>Sign In – ZEWA</title>
   <link rel="icon" type="image/svg+xml" href="../assets/icons/zewa-mark.svg">
   <link rel="stylesheet" href="../css/style.css?v=2">
-  <link rel="stylesheet" href="../css/auth.css">
+  <link rel="stylesheet" href="../css/auth.css?v=2">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -39,11 +39,26 @@
         </div>
 
         <div class="form-group">
-          <label for="login-password">Password</label>
+          <div class="label-row">
+            <label for="login-password">Password</label>
+            <button id="show-forgot-btn" class="btn-link" type="button">Forgot password?</button>
+          </div>
           <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••">
         </div>
 
         <button id="login-submit" class="btn btn-primary" type="submit" style="width: 100%;">Sign In</button>
+      </form>
+
+      <form id="forgot-password-form" class="hidden">
+        <p class="help-text" style="margin: 0 0 14px;">
+          Reset password for your Customer, Restaurant, or Delivery Partner dashboard. We will email you a secure reset link.
+        </p>
+        <div class="form-group">
+          <label for="forgot-email">Registered Email Address</label>
+          <input id="forgot-email" type="email" autocomplete="email" required placeholder="you@example.com">
+        </div>
+        <button id="forgot-submit" class="btn btn-primary" type="submit" style="width: 100%;">Send Password Reset Link</button>
+        <button id="back-to-login-btn" class="btn btn-secondary" type="button" style="width: 100%; margin-top: 10px;">Back to Sign In</button>
       </form>
 
       <div class="auth-footer">
@@ -53,7 +68,7 @@
   </main>
 
   <script type="module">
-    import { initLoginPage } from '../js/auth.js?v=8';
+    import { initLoginPage } from '../js/auth.js?v=9';
     initLoginPage();
   </script>
 </body>

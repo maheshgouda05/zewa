@@ -4,6 +4,7 @@
 import {
   requireSupabase,
   getSupabaseClient,
+  getAuthStorageKey,
   renderSupabaseConfigBanner,
   syncRoleSessionFromShared,
   clearMatchingSharedSession
@@ -174,8 +175,113 @@ export function bindSignOutButton(buttonEl) {
   buttonEl.addEventListener('click', () => signOutUser());
 }
 
+export function buildPasswordResetRedirectUrl(portal = 'marketplace') {
+  const suffix = portal === 'admin' ? '?portal=admin' : '';
+  return `${window.location.origin}/pages/reset-password.html${suffix}`;
+}
+
+export function isRecoveryUrlParams() {
+  const searchParams = new URLSearchParams(window.location.search || '');
+  const hashRaw = (window.location.hash || '').replace(/^#/, '');
+  const hashParams = new URLSearchParams(hashRaw);
+  return searchParams.get('type') === 'recovery' || hashParams.get('type') === 'recovery';
+}
+
+export function redirectIfRecoveryUrl(portal = 'marketplace') {
+  const path = (window.location.pathname || '').toLowerCase();
+  if (path.endsWith('/reset-password.html')) return false;
+  if (!isRecoveryUrlParams()) return false;
+
+  const searchParams = new URLSearchParams(window.location.search || '');
+  if (portal === 'admin' && !searchParams.has('portal')) {
+    searchParams.set('portal', 'admin');
+  }
+  const qs = searchParams.toString();
+  window.location.replace(`/pages/reset-password.html${qs ? `?${qs}` : ''}${window.location.hash || ''}`);
+  return true;
+}
+
+export async function requestPasswordReset(email, { portal = 'marketplace', sbClient = null } = {}) {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Enter a valid registered email address.');
+  }
+  const sb = sbClient || requireSupabase();
+  const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo: buildPasswordResetRedirectUrl(portal)
+  });
+  if (error) throw error;
+}
+
+export function wireForgotPasswordPanel({
+  loginForm,
+  forgotForm,
+  showForgotBtn,
+  backToLoginBtn,
+  loginEmailInput,
+  forgotEmailInput,
+  forgotSubmitBtn,
+  alertBox,
+  portal = 'marketplace',
+  sbClient = null,
+  defaultSubmitLabel = 'Send Password Reset Link'
+}) {
+  if (!loginForm || !forgotForm || !showForgotBtn || !backToLoginBtn) return;
+
+  function openForgotView() {
+    setAlert(alertBox, '');
+    if (forgotEmailInput && loginEmailInput && loginEmailInput.value.trim() && !forgotEmailInput.value.trim()) {
+      forgotEmailInput.value = loginEmailInput.value.trim();
+    }
+    loginForm.classList.add('hidden');
+    forgotForm.classList.remove('hidden');
+    if (forgotEmailInput) forgotEmailInput.focus();
+  }
+
+  function openLoginView() {
+    setAlert(alertBox, '');
+    forgotForm.classList.add('hidden');
+    loginForm.classList.remove('hidden');
+    if (loginEmailInput) loginEmailInput.focus();
+  }
+
+  showForgotBtn.addEventListener('click', openForgotView);
+  backToLoginBtn.addEventListener('click', openLoginView);
+
+  if (new URLSearchParams(window.location.search).get('mode') === 'forgot') {
+    openForgotView();
+  }
+
+  forgotForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAlert(alertBox, '');
+    const email = forgotEmailInput ? forgotEmailInput.value.trim() : '';
+    if (!email || !email.includes('@')) {
+      setAlert(alertBox, 'Enter the email address registered with your account.', 'warning');
+      return;
+    }
+
+    forgotSubmitBtn.disabled = true;
+    forgotSubmitBtn.textContent = 'Sending link...';
+    try {
+      await requestPasswordReset(email, { portal, sbClient });
+      setAlert(
+        alertBox,
+        `Password reset link sent to ${email}. Check your inbox (and spam folder) and follow the link to set a new password.`,
+        'success'
+      );
+    } catch (err) {
+      setAlert(alertBox, formatFriendlyError(err, 'Could not send password reset email.'), 'danger');
+    } finally {
+      forgotSubmitBtn.disabled = false;
+      forgotSubmitBtn.textContent = defaultSubmitLabel;
+    }
+  });
+}
+
 export async function initLandingPage() {
   initThemeToggle();
+  if (redirectIfRecoveryUrl('marketplace')) return;
   const banner = document.getElementById('config-banner');
   const navActions = document.getElementById('landing-nav-actions');
   const sb = getSupabaseClient();
@@ -183,6 +289,12 @@ export async function initLandingPage() {
     renderSupabaseConfigBanner(banner);
     return;
   }
+
+  sb.auth.onAuthStateChange((event) => {
+    if (event === 'PASSWORD_RECOVERY') {
+      window.location.replace('/pages/reset-password.html');
+    }
+  });
 
   const { data } = await sb.auth.getSession();
   if (!data?.session) return;
@@ -204,21 +316,33 @@ export async function initLandingPage() {
 
 export async function initLoginPage() {
   initThemeToggle();
+  if (redirectIfRecoveryUrl('marketplace')) return;
   initNetworkStatusWatcher();
   const banner = document.getElementById('config-banner');
   const alertBox = document.getElementById('auth-alert');
   const form = document.getElementById('login-form');
   const submitBtn = document.getElementById('login-submit');
+  const forgotForm = document.getElementById('forgot-password-form');
+  const showForgotBtn = document.getElementById('show-forgot-btn');
+  const backToLoginBtn = document.getElementById('back-to-login-btn');
 
   const reason = new URLSearchParams(window.location.search).get('reason');
   if (reason === 'session_expired') {
     setAlert(alertBox, 'Your session ended or expired. Please sign in again to continue.', 'warning');
+  } else if (reason === 'password_updated') {
+    setAlert(alertBox, 'Your password has been updated. Sign in with your new password.', 'success');
   }
 
   const sb = getSupabaseClient();
   if (!sb) {
     renderSupabaseConfigBanner(banner);
   } else {
+    sb.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        window.location.replace('/pages/reset-password.html');
+      }
+    });
+
     const { data } = await sb.auth.getSession();
     if (data?.session) {
       try {
@@ -242,6 +366,19 @@ export async function initLoginPage() {
     }
   }
 
+  wireForgotPasswordPanel({
+    loginForm: form,
+    forgotForm,
+    showForgotBtn,
+    backToLoginBtn,
+    loginEmailInput: document.getElementById('login-email'),
+    forgotEmailInput: document.getElementById('forgot-email'),
+    forgotSubmitBtn: document.getElementById('forgot-submit'),
+    alertBox,
+    portal: 'marketplace',
+    sbClient: sb
+  });
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     setAlert(alertBox, '');
@@ -261,6 +398,170 @@ export async function initLoginPage() {
       setAlert(alertBox, formatFriendlyError(err, 'Sign in failed.'), 'danger');
       submitBtn.disabled = false;
       submitBtn.textContent = 'Sign In';
+    }
+  });
+}
+
+export async function initResetPasswordPage() {
+  initThemeToggle();
+  initNetworkStatusWatcher();
+  const banner = document.getElementById('config-banner');
+  const alertBox = document.getElementById('reset-alert');
+  const subtitleEl = document.getElementById('reset-subtitle');
+  const loadingEl = document.getElementById('reset-loading');
+  const form = document.getElementById('reset-password-form');
+  const submitBtn = document.getElementById('reset-submit');
+  const completeBox = document.getElementById('reset-complete-actions');
+  const invalidBox = document.getElementById('reset-invalid-actions');
+  const dashLink = document.getElementById('reset-dashboard-link');
+  const signinLink = document.getElementById('reset-signin-link');
+  const requestNewLink = document.getElementById('reset-request-new-link');
+  const navLoginLink = document.getElementById('reset-nav-login');
+  const footerLoginLink = document.getElementById('reset-footer-login');
+
+  const params = new URLSearchParams(window.location.search || '');
+  const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+  const portal = params.get('portal') === 'admin' ? 'admin' : 'marketplace';
+  const defaultLoginUrl = portal === 'admin' ? '/admin/login/' : resolvePageUrl('login.html');
+  const defaultForgotUrl = `${defaultLoginUrl}?mode=forgot`;
+
+  if (navLoginLink) navLoginLink.href = defaultLoginUrl;
+  if (footerLoginLink) footerLoginLink.href = defaultLoginUrl;
+  if (requestNewLink) requestNewLink.href = defaultForgotUrl;
+  if (signinLink) signinLink.href = defaultLoginUrl;
+
+  const sb = getSupabaseClient(portal === 'admin' && params.get('from_scope') === 'admin' ? 'admin' : 'shared');
+  if (!sb) {
+    loadingEl.classList.add('hidden');
+    renderSupabaseConfigBanner(banner);
+    return;
+  }
+
+  const urlErr = params.get('error_description') || hashParams.get('error_description');
+  if (urlErr) {
+    loadingEl.classList.add('hidden');
+    setAlert(alertBox, urlErr, 'danger');
+    invalidBox.classList.remove('hidden');
+    return;
+  }
+
+  let recoverySession = null;
+
+  function showResetForm(session) {
+    if (!session || recoverySession) return;
+    recoverySession = session;
+    loadingEl.classList.add('hidden');
+    invalidBox.classList.add('hidden');
+    form.classList.remove('hidden');
+    if (session.user?.email) {
+      subtitleEl.textContent = `Setting a new password for ${session.user.email}.`;
+    }
+  }
+
+  const hasTokenInUrl =
+    isRecoveryUrlParams() ||
+    hashParams.has('access_token') ||
+    params.has('code') ||
+    params.has('token_hash');
+
+  const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY' && session) {
+      showResetForm(session);
+    } else if (hasTokenInUrl && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session) {
+      showResetForm(session);
+    }
+  });
+
+  if (hasTokenInUrl) {
+    const { data: initialData } = await sb.auth.getSession();
+    if (initialData?.session) {
+      showResetForm(initialData.session);
+    } else {
+      // Allow Supabase JS a brief window to finish exchanging URL recovery tokens
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      if (!recoverySession) {
+        const { data: retryData } = await sb.auth.getSession();
+        if (retryData?.session) {
+          showResetForm(retryData.session);
+        }
+      }
+    }
+  }
+
+  if (!recoverySession) {
+    sub?.subscription?.unsubscribe?.();
+    loadingEl.classList.add('hidden');
+    setAlert(
+      alertBox,
+      'This password reset link is missing, invalid, or expired. Request a fresh password reset link to continue.',
+      'warning'
+    );
+    invalidBox.classList.remove('hidden');
+    return;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAlert(alertBox, '');
+    const newPassword = document.getElementById('reset-password').value;
+    const confirmPassword = document.getElementById('reset-password-confirm').value;
+
+    if (newPassword.length < 6) {
+      setAlert(alertBox, 'New password must be at least 6 characters long.', 'warning');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setAlert(alertBox, 'Passwords do not match. Re-enter the same password in both fields.', 'warning');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Updating password...';
+
+    try {
+      const { data, error } = await sb.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+
+      const userId = data?.user?.id || recoverySession.user?.id;
+      let profile = null;
+      if (userId) {
+        try {
+          const { data: profData } = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+          profile = profData;
+        } catch {
+          profile = null;
+        }
+      }
+
+      if (profile?.role) {
+        try {
+          const scopeKey = getAuthStorageKey(portal === 'admin' && params.get('from_scope') === 'admin' ? 'admin' : 'shared');
+          const raw = window.localStorage.getItem(scopeKey);
+          if (raw) {
+            window.localStorage.setItem(getAuthStorageKey(profile.role), raw);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      const role = profile?.role || (portal === 'admin' ? 'admin' : 'customer');
+      const dashUrl = getDashboardUrl(role);
+      const loginUrl = role === 'admin' ? '/admin/login/?reason=password_updated' : resolvePageUrl('login.html?reason=password_updated');
+
+      dashLink.href = dashUrl;
+      dashLink.textContent = `Open ${role} Dashboard`;
+      signinLink.href = loginUrl;
+      if (navLoginLink) navLoginLink.href = loginUrl;
+      if (footerLoginLink) footerLoginLink.href = loginUrl;
+
+      form.classList.add('hidden');
+      completeBox.classList.remove('hidden');
+      setAlert(alertBox, 'Password updated successfully! You can now open your dashboard or sign in.', 'success');
+    } catch (err) {
+      setAlert(alertBox, formatFriendlyError(err, 'Could not update password.'), 'danger');
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Update Password';
     }
   });
 }
