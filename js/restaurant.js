@@ -2,7 +2,7 @@
 // ZEWA Restaurant / Food Cart Dashboard
 // ============================================================================
 import { ZEWA_CONFIG } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=5';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=6';
 import {
   escapeHtml,
   formatCurrency,
@@ -150,11 +150,23 @@ async function loadRestaurant() {
     return;
   }
 
-  setAlert(setupAlert, '');
+  const openToggle = document.getElementById('toggle-kitchen-open');
+  const approvalStatus = restaurant.approval_status || (restaurant.verified ? 'approved' : 'pending');
+  if (approvalStatus !== 'approved') {
+    const reasonText = restaurant.rejection_reason ? ` Reason: ${restaurant.rejection_reason}` : '';
+    const msg = approvalStatus === 'pending'
+      ? 'Your kitchen registration is pending administrator approval. Listings will go live once approved.'
+      : `Your kitchen account is ${approvalStatus}.${reasonText}`;
+    setAlert(setupAlert, msg, approvalStatus === 'pending' ? 'warning' : 'danger');
+    openToggle.disabled = true;
+  } else {
+    setAlert(setupAlert, '');
+    openToggle.disabled = false;
+  }
+
   document.getElementById('restaurant-title').textContent = restaurant.name;
   document.getElementById('restaurant-subtitle').textContent = `${restaurant.business_type.replace('_', ' ')} • ${restaurant.address}`;
 
-  const openToggle = document.getElementById('toggle-kitchen-open');
   openToggle.checked = Boolean(restaurant.is_open);
   document.getElementById('kitchen-open-label').textContent = restaurant.is_open ? 'Kitchen Open' : 'Kitchen Closed';
 }
@@ -194,7 +206,7 @@ async function loadOrders() {
       *,
       customer:profiles!orders_customer_id_fkey(id, full_name, phone, email),
       order_items(*),
-      delivery_partner:delivery_partners!orders_delivery_partner_id_fkey(id, vehicle_type, vehicle_number, profile:profiles(full_name, phone))
+      delivery_partner:delivery_partners!orders_delivery_partner_id_fkey(id, vehicle_type, vehicle_number, profile:profiles!delivery_partners_user_id_fkey(full_name, phone))
     `)
     .eq('restaurant_id', restaurant.id)
     .order('created_at', { ascending: false });

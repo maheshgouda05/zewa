@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Settings – ZEWA Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css?v=3">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="admin-shell">
+    <aside id="admin-sidebar" class="admin-sidebar"></aside>
+    <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop"></div>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div class="admin-topbar-left">
+          <button id="admin-menu-btn" class="admin-menu-btn" type="button">Menu</button>
+          <h1 class="admin-page-title">Settings</h1>
+        </div>
+        <div class="admin-topbar-right">
+          <span id="admin-topbar-user" class="help-text"></span>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <div id="config-banner" class="hidden"></div>
+
+        <section class="admin-panel">
+          <div class="admin-panel-head">
+            <h2>Current Administrator Account</h2>
+          </div>
+          <div class="admin-kv-grid" style="margin-bottom:0;">
+            <div><div class="help-text">Name</div><strong id="settings-admin-name">—</strong></div>
+            <div><div class="help-text">Email</div><strong id="settings-admin-email">—</strong></div>
+            <div><div class="help-text">Access Tier</div><strong id="settings-admin-tier">—</strong></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="/js/admin/settings.js?v=3"></script>
+</body>
+</html>

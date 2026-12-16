@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Sign In – ZEWA</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/auth.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="/index.html">
+        <img src="/assets/icons/zewa-mark.svg" alt="ZEWA">
+        <span>ZEWA</span>
+        <span class="brand-tag">Admin Portal</span>
+      </a>
+      <nav class="nav-actions">
+        <a class="btn btn-secondary btn-sm" href="/index.html">Marketplace Home</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="auth-page">
+    <div class="auth-card">
+      <div id="config-banner" class="hidden"></div>
+      <div class="auth-header">
+        <h1>ZEWA Administrator Sign In</h1>
+        <p>Authorized administrators only. Public registration is disabled.</p>
+      </div>
+
+      <div id="admin-login-alert" class="hidden"></div>
+
+      <form id="admin-login-form">
+        <div class="form-group">
+          <label for="admin-email">Administrator Email</label>
+          <input id="admin-email" type="email" autocomplete="email" required placeholder="admin@zewa.app">
+        </div>
+
+        <div class="form-group">
+          <label for="admin-password">Password</label>
+          <input id="admin-password" type="password" autocomplete="current-password" required placeholder="••••••••">
+        </div>
+
+        <button id="admin-login-submit" class="btn btn-primary" type="submit" style="width: 100%;">
+          Sign In to Admin Portal
+        </button>
+      </form>
+
+      <div class="auth-footer">
+        Looking for Customer, Kitchen, or Delivery sign-in?
+        <a href="/pages/login.html">Use Marketplace Login</a>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="/js/admin-login.js?v=1"></script>
+</body>
+</html>

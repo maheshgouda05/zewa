@@ -15,7 +15,7 @@ export function getPageAuthRoleScope() {
   if (path.endsWith('/restaurant.html') || path.endsWith('restaurant.html')) return 'restaurant';
   if (path.endsWith('/customer.html') || path.endsWith('customer.html')) return 'customer';
   if (path.endsWith('/delivery.html') || path.endsWith('delivery.html')) return 'delivery';
-  if (path.endsWith('/admin.html') || path.endsWith('admin.html')) return 'admin';
+  if (path === '/admin' || path.startsWith('/admin/') || path.endsWith('/admin.html') || path.endsWith('admin.html')) return 'admin';
   return 'shared';
 }
 

@@ -7,7 +7,7 @@ import {
   renderSupabaseConfigBanner,
   syncRoleSessionFromShared,
   clearMatchingSharedSession
-} from './supabase.js?v=2';
+} from './supabase.js?v=3';
 import {
   showToast,
   setAlert,
@@ -17,23 +17,23 @@ import {
 } from './ui.js?v=5';
 
 export const ROLE_DASHBOARDS = {
-  restaurant: 'restaurant.html',
-  customer: 'customer.html',
-  delivery: 'delivery.html',
-  admin: 'admin.html'
+  restaurant: '/pages/restaurant.html',
+  customer: '/pages/customer.html',
+  delivery: '/pages/delivery.html',
+  admin: '/admin/'
 };
 
 export function resolvePageUrl(pageFile) {
-  const inPagesDir = window.location.pathname.includes('/pages/');
-  if (pageFile === 'index.html') {
-    return inPagesDir ? '../index.html' : './index.html';
-  }
-  return inPagesDir ? `./${pageFile}` : `./pages/${pageFile}`;
+  if (!pageFile) return '/index.html';
+  if (pageFile.startsWith('/')) return pageFile;
+  if (pageFile === 'index.html') return '/index.html';
+  if (pageFile.startsWith('admin/')) return `/${pageFile}`;
+  if (pageFile === 'admin' || pageFile === 'admin.html') return '/admin/';
+  return `/pages/${pageFile}`;
 }
 
 export function getDashboardUrl(role) {
-  const file = ROLE_DASHBOARDS[role] || 'customer.html';
-  return resolvePageUrl(file);
+  return ROLE_DASHBOARDS[role] || '/pages/customer.html';
 }
 
 export async function signUpUser({ email, password, fullName, phone, role, extraMeta = {} }) {
@@ -80,15 +80,16 @@ export async function signInUser(email, password) {
   return { user: data.user, profile };
 }
 
-export async function signOutUser() {
+export async function signOutUser(redirectTo = null) {
   const sb = getSupabaseClient();
+  const isAdminPath = (window.location.pathname || '').toLowerCase().startsWith('/admin');
   if (sb) {
     const { data } = await sb.auth.getSession().catch(() => ({ data: null }));
     const signedOutUserId = data?.session?.user?.id || null;
     await sb.auth.signOut({ scope: 'local' });
     clearMatchingSharedSession(signedOutUserId);
   }
-  window.location.href = resolvePageUrl('login.html');
+  window.location.href = redirectTo || (isAdminPath ? '/admin/login/' : resolvePageUrl('login.html'));
 }
 
 export async function fetchCurrentProfile(userId) {
@@ -110,6 +111,9 @@ export async function fetchCurrentProfile(userId) {
 export async function requireRoleSession(allowedRoles, bannerEl = null) {
   initNetworkStatusWatcher();
   const sb = getSupabaseClient();
+  const isAdminOnly = Array.isArray(allowedRoles) && allowedRoles.length === 1 && allowedRoles[0] === 'admin';
+  const fallbackLoginUrl = isAdminOnly ? '/admin/login/' : resolvePageUrl('login.html');
+
   if (!sb) {
     if (bannerEl) renderSupabaseConfigBanner(bannerEl);
     return null;
@@ -117,7 +121,7 @@ export async function requireRoleSession(allowedRoles, bannerEl = null) {
 
   const { data: sessionData, error: sessionErr } = await sb.auth.getSession();
   if (sessionErr || !sessionData.session) {
-    window.location.href = resolvePageUrl('login.html');
+    window.location.href = fallbackLoginUrl;
     return null;
   }
 
@@ -138,11 +142,17 @@ export async function requireRoleSession(allowedRoles, bannerEl = null) {
   if (!profile.is_active) {
     await sb.auth.signOut({ scope: 'local' });
     clearMatchingSharedSession(user.id);
-    window.location.href = resolvePageUrl('login.html');
+    window.location.href = isAdminOnly ? '/admin/login/?error=suspended' : resolvePageUrl('login.html');
     return null;
   }
 
   if (allowedRoles && !allowedRoles.includes(profile.role)) {
+    if (isAdminOnly) {
+      await sb.auth.signOut({ scope: 'local' });
+      clearMatchingSharedSession(user.id);
+      window.location.href = '/admin/login/?error=unauthorized';
+      return null;
+    }
     window.location.href = getDashboardUrl(profile.role);
     return null;
   }
@@ -150,7 +160,7 @@ export async function requireRoleSession(allowedRoles, bannerEl = null) {
   sb.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_OUT') {
       clearMatchingSharedSession(user.id);
-      window.location.href = resolvePageUrl('login.html?reason=session_expired');
+      window.location.href = isAdminOnly ? '/admin/login/?reason=session_expired' : resolvePageUrl('login.html?reason=session_expired');
     }
   });
 

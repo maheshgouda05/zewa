@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Restaurants – ZEWA Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css?v=3">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="admin-shell">
+    <aside id="admin-sidebar" class="admin-sidebar"></aside>
+    <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop"></div>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div class="admin-topbar-left">
+          <button id="admin-menu-btn" class="admin-menu-btn" type="button">Menu</button>
+          <h1 class="admin-page-title">Restaurant Management</h1>
+        </div>
+        <div class="admin-topbar-right">
+          <span id="admin-topbar-user" class="help-text"></span>
+          <button id="refresh-restaurants-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <div id="config-banner" class="hidden"></div>
+
+        <div class="admin-toolbar">
+          <input id="rest-search" type="search" placeholder="Search restaurant name, address, owner, or ID...">
+          <select id="rest-status-filter" class="admin-toolbar-compact">
+            <option value="all">All Statuses</option>
+            <option value="pending">Pending Approval</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+            <option value="suspended">Suspended</option>
+          </select>
+        </div>
+
+        <div id="restaurants-table-wrap" class="loading-box"><div class="spinner"></div>Loading restaurants...</div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="/js/admin/restaurants.js?v=2"></script>
+</body>
+</html>

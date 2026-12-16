@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Orders – ZEWA Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css?v=3">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="admin-shell">
+    <aside id="admin-sidebar" class="admin-sidebar"></aside>
+    <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop"></div>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div class="admin-topbar-left">
+          <button id="admin-menu-btn" class="admin-menu-btn" type="button">Menu</button>
+          <h1 class="admin-page-title">Order Management</h1>
+        </div>
+        <div class="admin-topbar-right">
+          <span id="admin-topbar-user" class="help-text"></span>
+          <button id="refresh-orders-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <div id="config-banner" class="hidden"></div>
+
+        <div class="admin-toolbar">
+          <input id="order-search" type="search" placeholder="Search order ID, customer name/email, or restaurant...">
+          <select id="order-status-filter" class="admin-toolbar-compact">
+            <option value="all">All Orders</option>
+            <option value="pending">Pending / Confirmed</option>
+            <option value="paid">Paid (Verified)</option>
+            <option value="preparing">Preparing</option>
+            <option value="ready_for_pickup">Ready for Pickup</option>
+            <option value="picked_up">Picked Up</option>
+            <option value="out_for_delivery">Out for Delivery</option>
+            <option value="delivered">Delivered / Completed</option>
+            <option value="cancelled">Cancelled / Expired</option>
+            <option value="payment_failed">Payment Failed</option>
+          </select>
+        </div>
+
+        <div id="orders-table-wrap" class="loading-box"><div class="spinner"></div>Loading orders...</div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="/js/admin/orders.js?v=3"></script>
+</body>
+</html>

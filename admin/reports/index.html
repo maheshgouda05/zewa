@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reports – ZEWA Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css?v=3">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="admin-shell">
+    <aside id="admin-sidebar" class="admin-sidebar"></aside>
+    <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop"></div>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div class="admin-topbar-left">
+          <button id="admin-menu-btn" class="admin-menu-btn" type="button">Menu</button>
+          <h1 class="admin-page-title">Marketplace Reports</h1>
+        </div>
+        <div class="admin-topbar-right">
+          <span id="admin-topbar-user" class="help-text"></span>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <div id="config-banner" class="hidden"></div>
+
+        <form id="rep-filter-form" class="admin-toolbar">
+          <input id="rep-start-date" type="date" aria-label="Start date">
+          <input id="rep-end-date" type="date" aria-label="End date">
+          <button class="btn btn-primary btn-sm" type="submit">Apply Dates</button>
+          <button id="rep-reset-btn" class="btn btn-secondary btn-sm" type="button">All Time</button>
+        </form>
+
+        <section class="admin-kpi-grid">
+          <div class="admin-kpi-card">
+            <div class="admin-kpi-label">Total Orders</div>
+            <div id="rep-total-orders" class="admin-kpi-value">0</div>
+            <div id="rep-completed-orders" class="admin-kpi-sub">0 completed</div>
+          </div>
+          <div class="admin-kpi-card">
+            <div class="admin-kpi-label">Total Food Sold</div>
+            <div id="rep-portions-sold" class="admin-kpi-value">0</div>
+            <div class="admin-kpi-sub">Completed meal portions</div>
+          </div>
+          <div class="admin-kpi-card">
+            <div class="admin-kpi-label">Successful Sales</div>
+            <div id="rep-total-sales" class="admin-kpi-value">₹0.00</div>
+            <div class="admin-kpi-sub">Verified payments</div>
+          </div>
+          <div class="admin-kpi-card">
+            <div class="admin-kpi-label">Cancelled / Expired Orders</div>
+            <div id="rep-cancelled-orders" class="admin-kpi-value">0</div>
+          </div>
+          <div class="admin-kpi-card">
+            <div class="admin-kpi-label">Estimated Waste Reduced</div>
+            <div id="rep-waste-kg" class="admin-kpi-value">0.00 kg</div>
+            <div id="rep-waste-assumption" class="admin-kpi-sub">Based on 0.40 kg avg meal portion</div>
+          </div>
+        </section>
+
+        <div class="admin-section-grid">
+          <section class="admin-panel">
+            <div class="admin-panel-head">
+              <h2>Restaurant-Wise Sales</h2>
+            </div>
+            <div id="rep-restaurant-sales-wrap" class="loading-box"><div class="spinner"></div>Loading sales breakdown...</div>
+          </section>
+
+          <section class="admin-panel">
+            <div class="admin-panel-head">
+              <h2>Most Popular Food Items</h2>
+            </div>
+            <div id="rep-popular-items-wrap" class="loading-box"><div class="spinner"></div>Loading top items...</div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="/js/admin/reports.js?v=1"></script>
+</body>
+</html>

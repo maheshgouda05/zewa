@@ -2,7 +2,7 @@
 // ZEWA Customer Marketplace & Order Tracking
 // ============================================================================
 import { ZEWA_CONFIG, isPaymentConfigured } from './config.js';
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=5';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=6';
 import {
   escapeHtml,
   formatCurrency,
@@ -384,7 +384,7 @@ async function loadOrders() {
       *,
       restaurant:restaurants(name, address, phone),
       order_items(*),
-      delivery_partner:delivery_partners!orders_delivery_partner_id_fkey(vehicle_type, profile:profiles(full_name, phone))
+      delivery_partner:delivery_partners!orders_delivery_partner_id_fkey(vehicle_type, profile:profiles!delivery_partners_user_id_fkey(full_name, phone))
     `)
     .eq('customer_id', currentUser.id)
     .order('created_at', { ascending: false });

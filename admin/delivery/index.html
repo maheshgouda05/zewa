@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Delivery Partners – ZEWA Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/icons/zewa-mark.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css?v=3">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="admin-shell">
+    <aside id="admin-sidebar" class="admin-sidebar"></aside>
+    <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop"></div>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div class="admin-topbar-left">
+          <button id="admin-menu-btn" class="admin-menu-btn" type="button">Menu</button>
+          <h1 class="admin-page-title">Delivery Partner Management</h1>
+        </div>
+        <div class="admin-topbar-right">
+          <span id="admin-topbar-user" class="help-text"></span>
+          <button id="refresh-delivery-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <div id="config-banner" class="hidden"></div>
+
+        <div class="admin-toolbar">
+          <input id="deliv-search" type="search" placeholder="Search delivery partner name, email, or vehicle...">
+          <select id="deliv-status-filter" class="admin-toolbar-compact">
+            <option value="all">All Partners</option>
+            <option value="pending">Pending Approval</option>
+            <option value="approved">Approved</option>
+            <option value="online">Currently Online</option>
+            <option value="on_delivery">On Active Delivery</option>
+            <option value="suspended">Suspended</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </div>
+
+        <div id="delivery-table-wrap" class="loading-box"><div class="spinner"></div>Loading delivery partners...</div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="/js/admin/delivery.js?v=1"></script>
+</body>
+</html>

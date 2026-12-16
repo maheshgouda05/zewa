@@ -1,13 +1,14 @@
 // ============================================================================
 // ZEWA Delivery Partner Dashboard
 // ============================================================================
-import { requireRoleSession, bindSignOutButton } from './auth.js?v=5';
+import { requireRoleSession, bindSignOutButton } from './auth.js?v=6';
 import {
   escapeHtml,
   formatCurrency,
   formatDateTime,
   statusBadge,
   showToast,
+  setAlert,
   getBrowserLocation,
   wireTabs,
   formatFriendlyError,
@@ -40,7 +41,30 @@ async function loadPartner() {
   }
 
   partner = data;
-  document.getElementById('toggle-available').checked = Boolean(partner.is_available);
+  const approvalBanner = document.getElementById('partner-approval-banner');
+  const toggleAvail = document.getElementById('toggle-available');
+  const partnerStatus = partner.approval_status || 'approved';
+  const suspendedActive = partner.suspended_until && new Date(partner.suspended_until).getTime() > Date.now();
+  if (partnerStatus !== 'approved') {
+    const reasonText = partner.rejection_reason ? ` Reason: ${partner.rejection_reason}` : '';
+    const msg = partnerStatus === 'pending'
+      ? 'Your delivery partner registration is pending administrator approval. You can go online once approved.'
+      : `Your delivery partner account is ${partnerStatus}.${reasonText}`;
+    setAlert(approvalBanner, msg, partnerStatus === 'pending' ? 'warning' : 'danger');
+    toggleAvail.disabled = true;
+  } else if (suspendedActive) {
+    setAlert(
+      approvalBanner,
+      `Your delivery partner account is temporarily suspended until ${formatDateTime(partner.suspended_until)}.`,
+      'danger'
+    );
+    toggleAvail.disabled = true;
+  } else {
+    setAlert(approvalBanner, '');
+    toggleAvail.disabled = false;
+  }
+
+  toggleAvail.checked = Boolean(partner.is_available);
   document.getElementById('available-label').textContent = partner.is_available ? 'Online & Available' : 'Offline';
   document.getElementById('stat-status').textContent = partner.active_order_id
     ? 'On Delivery'
