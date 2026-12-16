@@ -625,7 +625,6 @@ function renderOrders() {
   container.innerHTML = orders.map((order) => {
     const isPaidConfirmed = !['pending_payment', 'expired', 'cancelled', 'no_show'].includes(order.status);
     const canCancel = ['pending_payment', 'confirmed', 'preparing', 'ready_for_pickup', 'assigned'].includes(order.status);
-    const canConfirmReceipt = order.fulfillment_type === 'delivery' && ['out_for_delivery', 'delivered'].includes(order.status);
     const itemsHtml = (order.order_items || [])
       .map((oi) => `<li>${oi.quantity} &times; ${escapeHtml(oi.food_name)} (${formatCurrency(oi.line_total)})</li>`)
       .join('');
@@ -677,18 +676,16 @@ function renderOrders() {
         <ul style="margin: 0 0 12px; padding-left: 18px; font-size: 0.9rem;">${itemsHtml}</ul>
         ${order.cancellation_reason ? `<p class="help-text" style="margin: 0 0 10px; color: var(--danger);">Note: ${escapeHtml(order.cancellation_reason)}</p>` : ''}
 
+        ${order.status === 'pending_payment' || canCancel ? `
         <div class="order-actions">
           ${order.status === 'pending_payment'
             ? `<button class="btn btn-primary btn-sm js-cod-order" data-id="${escapeHtml(order.id)}" type="button">Confirm with Cash on Delivery</button>
                <button class="btn btn-amber btn-sm js-pay-order" data-id="${escapeHtml(order.id)}" type="button">Pay Online</button>`
             : ''}
-          ${canConfirmReceipt
-            ? `<button class="btn btn-primary btn-sm js-confirm-delivery" data-id="${escapeHtml(order.id)}" type="button">Confirm Food Received</button>`
-            : ''}
           ${canCancel
             ? `<button class="btn btn-danger btn-sm js-cancel-order" data-id="${escapeHtml(order.id)}" type="button">Cancel Order</button>`
             : ''}
-        </div>
+        </div>` : ''}
       </article>
     `;
   }).join('');
@@ -698,23 +695,6 @@ function renderOrders() {
   });
   container.querySelectorAll('.js-pay-order').forEach((btn) => {
     btn.addEventListener('click', () => startServerVerifiedPayment(btn.dataset.id, btn));
-  });
-  container.querySelectorAll('.js-confirm-delivery').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (!window.confirm('Confirm that you have received your food order?')) return;
-      await withButtonLock(btn, 'Confirming...', async () => {
-        try {
-          const { error } = await sb.rpc('confirm_delivery_by_customer', {
-            p_order_id: btn.dataset.id
-          });
-          if (error) throw error;
-          showToast('Order completed! Enjoy your meal and thank you for saving food.', 'success');
-          await loadOrders();
-        } catch (err) {
-          showToast(formatFriendlyError(err, 'Unable to confirm delivery.'), 'error');
-        }
-      });
-    });
   });
   container.querySelectorAll('.js-cancel-order').forEach((btn) => {
     btn.addEventListener('click', async () => {
